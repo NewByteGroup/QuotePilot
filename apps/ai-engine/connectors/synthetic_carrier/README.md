@@ -46,12 +46,17 @@ other equipment are outside this connector's test contract. Aliases are
 
 ## Determinism
 
-Amounts are pure synthetic pseudo-random decimals derived from:
+Amounts are selected from fixed literal USD catalogs. SHA-256 arithmetic is
+used only to choose a deterministic catalog index from:
 
-- the `synthetic-fcl-v1` seed version,
+- the `synthetic-fcl-v2` seed version,
 - origin and destination UN/LOCODEs in request order,
-- the canonical equipment family (`20DV`, `40DV`, `40HC`; accepted aliases resolve to these), and
+- the canonical equipment family (`20DV`, `40DV`, `40HC`; accepted aliases
+  resolve to these), and
 - the cargo-ready date.
+
+No monetary arithmetic happens in this connector; quote math belongs to the Go
+pricing engine.
 
 Quantity changes the `MIR-...` offer reference, not per-unit amounts. Equipment
 aliases share canonical prices while charge lines echo the originally requested
@@ -61,5 +66,6 @@ datetime.
 
 ## Tests
 
-Tests use only the synthetic port catalog and `asyncio.run`; there is no live
-network, carrier API, HTTP adapter, database, or fixture dataset in this slice.
+Tests use only the synthetic port catalog, `asyncio.run`, and pinned golden
+fixtures under `tests/fixtures/synthetic_carrier/old/`; there is no live
+network, carrier API, HTTP adapter, or database in this slice.

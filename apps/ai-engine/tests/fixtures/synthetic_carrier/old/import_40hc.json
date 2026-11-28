@@ -1,0 +1,23 @@
+{
+  "offer": {
+    "carrier": "MIRROR",
+    "charges": [
+      {
+        "category": "OCEAN_FREIGHT",
+        "code": "OCEAN",
+        "amount": "3860.00",
+        "currency": "USD",
+        "equipment_or_unit": "40HC"
+      },
+      {
+        "category": "ORIGIN_CHARGE",
+        "code": "THC_ORIGIN",
+        "amount": "190.25",
+        "currency": "USD",
+        "equipment_or_unit": "40HC"
+      }
+    ],
+    "expires_at": "2026-12-28T00:00:00Z"
+  },
+  "offer_reference": "MIR-1f551f78f95d"
+}

@@ -1,11 +1,12 @@
 """Deterministic offline carrier-offer provider for connector integration tests.
 
 ``SyntheticCarrierProvider`` performs no network, storage, credential, or
-environment access. Its prices are stable pseudo-random values derived from
-the canonical lane, canonical equipment family, and cargo-ready date; quantity
-only affects the offer reference. It exists so downstream connector plumbing
-can be tested before a live carrier adapter and its owner-approved wire types
-exist.
+environment access. It selects charge values from fixed literal USD catalogs:
+SHA-256 only chooses deterministic catalog indexes from the versioned
+``synthetic-fcl-v2`` lane seed. Quantity affects only the offer reference.
+No monetary arithmetic happens here; quote math belongs to the Go pricing
+engine. Golden fixtures under ``tests/fixtures/synthetic_carrier/old/`` pin
+the resulting wire representation.
 """
 
 from __future__ import annotations
@@ -34,6 +35,27 @@ _CANONICAL_EQUIPMENT: dict[EquipmentCode, str] = {
     "40HC": "40HC",
     "45G1": "40HC",
 }
+
+_OCEAN_RATES_USD = (
+    "925.00",
+    "1175.25",
+    "1490.50",
+    "1830.75",
+    "2205.00",
+    "2675.50",
+    "3120.25",
+    "3860.00",
+)
+_ORIGIN_RATES_USD = (
+    "155.00",
+    "190.25",
+    "245.50",
+    "310.75",
+    "390.00",
+    "470.25",
+    "550.50",
+    "645.00",
+)
 
 
 class UnsupportedLaneError(ValueError):
@@ -87,7 +109,7 @@ class SyntheticCarrierProvider:
 def _rate_key(request: CarrierOfferSearchRequest) -> str:
     return "|".join(
         (
-            "synthetic-fcl-v1",
+            "synthetic-fcl-v2",
             request.origin_locode,
             request.dest_locode,
             _CANONICAL_EQUIPMENT[request.equipment_or_unit],
@@ -122,20 +144,19 @@ def _charges(equipment: EquipmentCode, digest: str) -> tuple[OfferCharge, ...]:
         OfferCharge(
             category="OCEAN_FREIGHT",
             code="OCEAN",
-            amount=_usd_amount(digest[:8], 90_000, 320_000),
+            amount=_pick_rate(digest[:8], _OCEAN_RATES_USD),
             currency="USD",
             equipment_or_unit=equipment,
         ),
         OfferCharge(
             category="ORIGIN_CHARGE",
             code="THC_ORIGIN",
-            amount=_usd_amount(digest[8:16], 15_000, 55_000),
+            amount=_pick_rate(digest[8:16], _ORIGIN_RATES_USD),
             currency="USD",
             equipment_or_unit=equipment,
         ),
     )
 
 
-def _usd_amount(seed: str, floor_cents: int, span_cents: int) -> Decimal:
-    dollars, cents = divmod(floor_cents + int(seed, 16) % span_cents, 100)
-    return Decimal(f"{dollars}.{cents:02d}")
+def _pick_rate(seed: str, catalog: tuple[str, ...]) -> Decimal:
+    return Decimal(catalog[int(seed, 16) % len(catalog)])

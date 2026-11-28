@@ -14,9 +14,11 @@ from connectors.synthetic_carrier import (
     CarrierOfferProvider,
     CarrierOfferSearchRequest,
     CarrierOfferSearchResponse,
+    OfferCharge,
     SyntheticCarrierProvider,
     UnsupportedLaneError,
 )
+from tests.helpers import fixture_text
 
 PORTS = frozenset({"BRSSZ", "BRRIO", "DEHAM", "NLRTM", "USNYC"})
 BR_PORTS = ("BRSSZ", "BRRIO")
@@ -87,6 +89,36 @@ def test_serialized_response_uses_json_decimal_strings_and_utc_datetime() -> Non
     amounts = [charge["amount"] for charge in payload["offer"]["charges"]]
     assert all(type(amount) is str for amount in amounts)
     json.dumps(payload)
+
+
+@pytest.mark.parametrize(
+    ("origin", "dest", "fixture_name"),
+    [
+        ("DEHAM", "BRSSZ", "import_40hc.json"),
+        ("BRSSZ", "DEHAM", "export_40hc.json"),
+    ],
+)
+def test_search_matches_pinned_reference_fixture(
+    origin: str, dest: str, fixture_name: str
+) -> None:
+    fixture = fixture_text("synthetic_carrier", "old", fixture_name)
+    response = search(request_for(origin, dest))
+    assert response == CarrierOfferSearchResponse.model_validate_json(fixture)
+    assert response.model_dump(mode="json") == json.loads(fixture)
+
+
+@pytest.mark.parametrize("amount", [1.25, 1, True])
+def test_offer_charge_rejects_non_decimal_or_string_amount(amount: object) -> None:
+    with pytest.raises(ValidationError, match="decimal string"):
+        OfferCharge.model_validate(
+            {
+                "category": "OCEAN_FREIGHT",
+                "code": "OCEAN",
+                "amount": amount,
+                "currency": "USD",
+                "equipment_or_unit": "40HC",
+            }
+        )
 
 
 def test_correlation_id_does_not_change_offer() -> None:

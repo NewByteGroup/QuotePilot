@@ -14,7 +14,14 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+)
 
 SYNTHETIC_VALIDITY_DAYS = 30
 """Number of days a synthetic offer remains valid after the ready date."""
@@ -24,6 +31,12 @@ Locode = Annotated[str, Field(pattern=r"^[A-Z]{2}[A-Z0-9]{3}$")]
 
 EquipmentCode = Literal["20DV", "20GP", "22G1", "40DV", "40GP", "42G1", "40HC", "45G1"]
 """ISO-equipment tokens accepted at this connector seam."""
+
+
+def _require_decimal_input(value: object) -> Decimal | str:
+    if isinstance(value, (Decimal, str)):
+        return value
+    raise ValueError("amount must be a Decimal or decimal string")
 
 
 class _CarrierModel(BaseModel):
@@ -72,7 +85,11 @@ class OfferCharge(_CarrierModel):
         "OTHER",
     ]
     code: Annotated[str, Field(min_length=1, max_length=64, pattern=r"\S")]
-    amount: Annotated[Decimal, Field(gt=0)]
+    amount: Annotated[
+        Decimal,
+        BeforeValidator(_require_decimal_input),
+        Field(gt=0, allow_inf_nan=False),
+    ]
     currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
     equipment_or_unit: Annotated[str, Field(min_length=1, pattern=r"\S")]
 
