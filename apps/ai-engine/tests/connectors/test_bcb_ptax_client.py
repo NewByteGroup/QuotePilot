@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -251,6 +252,42 @@ def test_get_dollar_rate_maps_transport_failures_without_retry(
     with pytest.raises(BcbPtaxTransportError):
         _fetch(client)
     assert len(transport.requests) == 1
+
+
+class _StalledPtaxBody(httpx.AsyncByteStream):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield b"{"
+        await asyncio.Event().wait()
+
+
+class _StalledPtaxTransport(httpx.AsyncBaseTransport):
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, stream=_StalledPtaxBody())
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_wrapper_deadline_covers_stalled_response_body(shared: bool) -> None:
+    asyncio.run(_assert_wrapper_deadline(shared))
+
+
+async def _assert_wrapper_deadline(shared: bool) -> None:
+    transport = _StalledPtaxTransport()
+    if shared:
+        async with (
+            httpx.AsyncClient(
+                base_url=PROD_BASE_URL, transport=transport, timeout=None
+            ) as http_client,
+            BcbPtaxClient(http_client=http_client, timeout_seconds=0.02) as client,
+        ):
+            await _expect_deadline(client)
+        return
+    async with BcbPtaxClient(transport=transport, timeout_seconds=0.02) as client:
+        await _expect_deadline(client)
+
+
+async def _expect_deadline(client: BcbPtaxClient) -> None:
+    with pytest.raises(BcbPtaxTransportError, match="deadline"):
+        await asyncio.wait_for(client.get_dollar_rate(REQUESTED), timeout=0.5)
 
 
 @pytest.mark.parametrize(

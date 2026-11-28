@@ -16,6 +16,7 @@ must not reach logs (ADR-001).
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import math
@@ -65,10 +66,12 @@ class BcbPtaxClient:
 
     Args:
         base_url: API root; defaults to production Olinda endpoint.
-        timeout_seconds: total request timeout; retries are the caller's job.
+        timeout_seconds: caps the total HTTP fetch, including reading the
+            body; retries are the caller's job.
         transport: httpx transport override — tests inject a fake here.
-        http_client: shared ``httpx.AsyncClient``; when given, ``base_url``,
-            ``timeout_seconds`` and ``transport`` are ignored and the client
+        http_client: shared ``httpx.AsyncClient``; it keeps its per-operation
+            timeouts. ``base_url`` and ``transport`` are ignored when it is
+            injected, but the wrapper deadline still applies and the client
             is not closed by ``aclose()``.
 
     Example:
@@ -85,11 +88,11 @@ class BcbPtaxClient:
         transport: httpx.AsyncBaseTransport | None = None,
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
+        self._timeout_seconds = _validate_timeout(timeout_seconds)
         if http_client is not None:
             self._client = http_client
             self._owns_client = False
         else:
-            _validate_timeout(timeout_seconds)
             self._client = httpx.AsyncClient(
                 base_url=base_url,
                 timeout=timeout_seconds,
@@ -118,18 +121,11 @@ class BcbPtaxClient:
             BcbPtaxSchemaError: 200 body violating the PTAX shape or quoting
                 a different date.
             BcbPtaxTransportError: DNS/TLS/timeout/protocol failure.
+
+        Example:
+            >>> result = await client.get_dollar_rate(date(2026, 11, 13))
         """
-        if type(requested_date) is not date:
-            raise BcbPtaxConfigError(
-                "requested_date must be a datetime.date instance, got "
-                f"{type(requested_date).__name__}"
-            )
-        if requested_date < _BRL_START_DATE:
-            raise BcbPtaxConfigError(
-                f"requested_date {requested_date.isoformat()} precedes "
-                f"{_BRL_START_DATE.isoformat()}, the start of the Brazilian "
-                "Real; PTAX has no USD-BRL quote before that date"
-            )
+        _validate_requested_date(requested_date)
         raw = await self._get_daily_quote(requested_date)
         if raw.status_code != 200:
             raise BcbPtaxApiError(
@@ -153,7 +149,13 @@ class BcbPtaxClient:
             "$format": "json",
         }
         try:
-            return await self._client.get(_DAILY_QUOTE_PATH, params=params)
+            async with asyncio.timeout(self._timeout_seconds):
+                return await self._client.get(_DAILY_QUOTE_PATH, params=params)
+        except TimeoutError as exc:
+            raise BcbPtaxTransportError(
+                f"GET {_DAILY_QUOTE_PATH} exceeded the "
+                f"{self._timeout_seconds:g}s deadline"
+            ) from exc
         except httpx.HTTPError as exc:
             raise BcbPtaxTransportError(
                 f"GET {self._client.base_url}{_DAILY_QUOTE_PATH} "
@@ -161,7 +163,11 @@ class BcbPtaxClient:
             ) from exc
 
     async def aclose(self) -> None:
-        """Close the underlying HTTP client if this instance created it."""
+        """Close the underlying HTTP client if this instance created it.
+
+        Example:
+            >>> await client.aclose()
+        """
         if self._owns_client:
             await self._client.aclose()
 
@@ -177,7 +183,7 @@ class BcbPtaxClient:
         await self.aclose()
 
 
-def _validate_timeout(timeout_seconds: object) -> None:
+def _validate_timeout(timeout_seconds: object) -> float:
     if (
         isinstance(timeout_seconds, bool)
         or not isinstance(timeout_seconds, (int, float))
@@ -187,9 +193,24 @@ def _validate_timeout(timeout_seconds: object) -> None:
         raise BcbPtaxConfigError(
             f"timeout_seconds must be a finite number > 0, got {timeout_seconds!r}"
         )
+    return float(timeout_seconds)
 
 
-def _parse_rate(content: bytes, requested_date: date) -> PtaxRate | None:
+def _validate_requested_date(requested_date: date) -> None:
+    if type(requested_date) is not date:
+        raise BcbPtaxConfigError(
+            "requested_date must be a datetime.date instance, got "
+            f"{type(requested_date).__name__}"
+        )
+    if requested_date < _BRL_START_DATE:
+        raise BcbPtaxConfigError(
+            f"requested_date {requested_date.isoformat()} precedes "
+            f"{_BRL_START_DATE.isoformat()}, the start of the Brazilian "
+            "Real; PTAX has no USD-BRL quote before that date"
+        )
+
+
+def _decode_response(content: bytes, requested_date: date) -> PtaxResponse:
     try:
         payload = json.loads(content, parse_float=Decimal, parse_int=Decimal)
     except ValueError as exc:
@@ -203,12 +224,16 @@ def _parse_rate(content: bytes, requested_date: date) -> PtaxRate | None:
             f"{requested_date.isoformat()}, got {type(payload).__name__}"
         )
     try:
-        response = PtaxResponse.model_validate(payload)
+        return PtaxResponse.model_validate(payload)
     except ValidationError as exc:
         raise BcbPtaxSchemaError(
             "PTAX body failed schema validation "
             f"({exc.error_count()} error(s)) for {requested_date.isoformat()}"
         ) from exc
+
+
+def _parse_rate(content: bytes, requested_date: date) -> PtaxRate | None:
+    response = _decode_response(content, requested_date)
     if not response.value:
         return None
     rate = response.value[0]
