@@ -9,6 +9,12 @@ The request/response shape is provisional and connector-internal. It is shaped
 like the expected wire seam, but it is not a change to the shared contract
 schema and still requires owner approval before cross-service use.
 
+**HTTP wiring gate (#73):** This connector serializes `amount` as a decimal
+string and rejects numeric input at its local model boundary. The provisional
+`packages/contracts/openapi/ai-engine.yaml` still declares `amount` as `number`.
+Do not use these connector models as HTTP schemas until the contract owner
+approves one representation and Go/Python wire tests pin it.
+
 ## Usage
 
 The maritime-port catalog is mandatory caller-provided offline configuration.

@@ -4,6 +4,9 @@ This seam is provisional and internal to the carrier connector boundary. It
 is not the shared contract schema: core keeps ownership of cross-service wire
 approval. Models are immutable, reject unknown tenant fields, and keep money
 as ``Decimal`` so no float can enter pricing input.
+
+Do not expose these models as HTTP schemas: #73 must reconcile the local
+decimal-string amount with the provisional OpenAPI number first.
 """
 
 from __future__ import annotations
