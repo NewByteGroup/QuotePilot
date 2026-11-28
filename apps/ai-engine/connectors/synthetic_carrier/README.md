@@ -39,6 +39,11 @@ response = await provider.search(request)
 Supported lanes cross Brazil exactly once (for example `DEHAM -> BRSSZ` or
 `BRSSZ -> DEHAM`). Unsupported lanes raise `UnsupportedLaneError`.
 
+This provider handles dry FCL only (`20DV`, `40DV`, `40HC` and their listed
+aliases), with a connector-local quantity limit of 1-1000; larger counts and
+other equipment are outside this connector's test contract. Aliases are
+`20GP`/`22G1` for `20DV`, `40GP`/`42G1` for `40DV`, and `45G1` for `40HC`.
+
 ## Determinism
 
 Amounts are pure synthetic pseudo-random decimals derived from:

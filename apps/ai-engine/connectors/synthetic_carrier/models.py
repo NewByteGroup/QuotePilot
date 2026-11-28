@@ -16,6 +16,9 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
+SYNTHETIC_VALIDITY_DAYS = 30
+"""Number of days a synthetic offer remains valid after the ready date."""
+
 Locode = Annotated[str, Field(pattern=r"^[A-Z]{2}[A-Z0-9]{3}$")]
 """UN/LOCODE-shaped five-letter port code, for example ``BRSSZ``."""
 
@@ -39,7 +42,9 @@ class CarrierOfferSearchRequest(_CarrierModel):
     dest_locode: Locode
     equipment_or_unit: EquipmentCode
     quantity: Annotated[int, Field(strict=True, ge=1, le=1000)]
-    ready_date: Annotated[date, Field(le=date.max - timedelta(days=30))]
+    ready_date: Annotated[
+        date, Field(le=date.max - timedelta(days=SYNTHETIC_VALIDITY_DAYS))
+    ]
 
     @field_validator("ready_date", mode="before")
     @classmethod
@@ -66,16 +71,16 @@ class OfferCharge(_CarrierModel):
         "CUSTOMS",
         "OTHER",
     ]
-    code: Annotated[str, Field(min_length=1, max_length=64)]
+    code: Annotated[str, Field(min_length=1, max_length=64, pattern=r"\S")]
     amount: Annotated[Decimal, Field(gt=0)]
     currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
-    equipment_or_unit: Annotated[str, Field(min_length=1)]
+    equipment_or_unit: Annotated[str, Field(min_length=1, pattern=r"\S")]
 
 
 class CarrierOffer(_CarrierModel):
     """One carrier offer with charge lines and an absolute UTC expiry."""
 
-    carrier: Annotated[str, Field(min_length=1)]
+    carrier: Annotated[str, Field(min_length=1, pattern=r"\S")]
     charges: Annotated[tuple[OfferCharge, ...], Field(min_length=1, max_length=50)]
     expires_at: AwareDatetime
 

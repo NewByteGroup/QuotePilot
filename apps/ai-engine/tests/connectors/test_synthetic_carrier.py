@@ -11,6 +11,7 @@ import pytest
 from pydantic import ValidationError
 
 from connectors.synthetic_carrier import (
+    CarrierOfferProvider,
     CarrierOfferSearchRequest,
     CarrierOfferSearchResponse,
     SyntheticCarrierProvider,
@@ -42,7 +43,8 @@ def request_for(
 
 def search(request: CarrierOfferSearchRequest) -> CarrierOfferSearchResponse:
     """Run one provider search without adding pytest-asyncio as a dependency."""
-    return asyncio.run(SyntheticCarrierProvider(PORTS).search(request))
+    provider: CarrierOfferProvider = SyntheticCarrierProvider(PORTS)
+    return asyncio.run(provider.search(request))
 
 
 @pytest.mark.parametrize("equipment", CANONICAL_EQUIPMENT)
@@ -103,7 +105,16 @@ def test_quantity_changes_only_offer_reference() -> None:
     assert first_amounts == second_amounts
 
 
-@pytest.mark.parametrize(("alias", "canonical"), [("40GP", "40DV"), ("45G1", "40HC")])
+@pytest.mark.parametrize(
+    ("alias", "canonical"),
+    [
+        ("20GP", "20DV"),
+        ("22G1", "20DV"),
+        ("40GP", "40DV"),
+        ("42G1", "40DV"),
+        ("45G1", "40HC"),
+    ],
+)
 def test_equipment_alias_shares_price_but_echoes_requested_token(
     alias: str, canonical: str
 ) -> None:
@@ -124,7 +135,13 @@ def test_equipment_alias_shares_price_but_echoes_requested_token(
 
 @pytest.mark.parametrize(
     ("origin", "dest"),
-    [("BRSSZ", "BRRIO"), ("DEHAM", "NLRTM"), ("GBZZZ", "BRSSZ")],
+    [
+        ("BRSSZ", "BRRIO"),
+        ("DEHAM", "NLRTM"),
+        ("GBZZZ", "BRSSZ"),
+        ("BRSSZ", "BRSSZ"),
+        ("DEHAM", "DEHAM"),
+    ],
 )
 def test_unsupported_lanes_are_rejected(origin: str, dest: str) -> None:
     with pytest.raises(UnsupportedLaneError, match="expected"):

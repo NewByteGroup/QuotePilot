@@ -16,6 +16,7 @@ from hashlib import sha256
 from typing import Protocol
 
 from connectors.synthetic_carrier.models import (
+    SYNTHETIC_VALIDITY_DAYS,
     CarrierOffer,
     CarrierOfferSearchRequest,
     CarrierOfferSearchResponse,
@@ -62,7 +63,7 @@ class SyntheticCarrierProvider:
     def __init__(self, maritime_ports: frozenset[str]) -> None:
         if not maritime_ports:
             raise ValueError("maritime_ports must contain supported UN/LOCODEs")
-        self._maritime_ports = maritime_ports
+        self._maritime_ports = frozenset(maritime_ports)
 
     async def search(
         self, request: CarrierOfferSearchRequest
@@ -111,7 +112,9 @@ def _build_response(
 
 
 def _expires_at(ready_date: date) -> datetime:
-    return datetime.combine(ready_date + timedelta(days=30), time.min, UTC)
+    return datetime.combine(
+        ready_date + timedelta(days=SYNTHETIC_VALIDITY_DAYS), time.min, UTC
+    )
 
 
 def _charges(equipment: EquipmentCode, digest: str) -> tuple[OfferCharge, ...]:
