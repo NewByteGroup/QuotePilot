@@ -16,7 +16,6 @@ must not reach logs (ADR-001).
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import math
@@ -27,6 +26,7 @@ from types import TracebackType
 from typing import Self
 
 import httpx
+from anyio import fail_after
 from pydantic import ValidationError
 
 from connectors.bcb_ptax.errors import (
@@ -149,7 +149,7 @@ class BcbPtaxClient:
             "$format": "json",
         }
         try:
-            async with asyncio.timeout(self._timeout_seconds):
+            with fail_after(self._timeout_seconds):
                 return await self._client.get(_DAILY_QUOTE_PATH, params=params)
         except TimeoutError as exc:
             raise BcbPtaxTransportError(

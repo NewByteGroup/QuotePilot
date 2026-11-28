@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 
@@ -257,7 +258,7 @@ def test_get_dollar_rate_maps_transport_failures_without_retry(
 class _StalledPtaxBody(httpx.AsyncByteStream):
     async def __aiter__(self) -> AsyncIterator[bytes]:
         yield b"{"
-        await asyncio.Event().wait()
+        await anyio.sleep_forever()
 
 
 class _StalledPtaxTransport(httpx.AsyncBaseTransport):
@@ -265,9 +266,14 @@ class _StalledPtaxTransport(httpx.AsyncBaseTransport):
         return httpx.Response(200, request=request, stream=_StalledPtaxBody())
 
 
+@pytest.mark.parametrize("backend", ["asyncio", "trio"])
 @pytest.mark.parametrize("shared", [False, True])
-def test_wrapper_deadline_covers_stalled_response_body(shared: bool) -> None:
-    asyncio.run(_assert_wrapper_deadline(shared))
+def test_wrapper_deadline_covers_stalled_response_body(
+    shared: bool, backend: str
+) -> None:
+    if backend == "trio":
+        pytest.importorskip("trio")
+    anyio.run(_assert_wrapper_deadline, shared, backend=backend)
 
 
 async def _assert_wrapper_deadline(shared: bool) -> None:
@@ -286,8 +292,8 @@ async def _assert_wrapper_deadline(shared: bool) -> None:
 
 
 async def _expect_deadline(client: BcbPtaxClient) -> None:
-    with pytest.raises(BcbPtaxTransportError, match="deadline"):
-        await asyncio.wait_for(client.get_dollar_rate(REQUESTED), timeout=0.5)
+    with anyio.fail_after(0.5), pytest.raises(BcbPtaxTransportError, match="deadline"):
+        await client.get_dollar_rate(REQUESTED)
 
 
 @pytest.mark.parametrize(
