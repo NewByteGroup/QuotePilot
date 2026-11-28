@@ -1,0 +1,60 @@
+# synthetic_carrier connector
+
+Deterministic, offline carrier-offer provider used to exercise QuotePilot's
+carrier connector seam before live carrier adapters are wired. It is **not** a
+live integration and does not perform HTTP, database, storage, credential, or
+environment access.
+
+The request/response shape is provisional and connector-internal. It is shaped
+like the expected wire seam, but it is not a change to the shared contract
+schema and still requires owner approval before cross-service use.
+
+## Usage
+
+The maritime-port catalog is mandatory caller-provided offline configuration.
+There is no hidden origin-data lookup, lane-specific fallback, dataset bundled
+here, or magical acceptance of arbitrary ports.
+
+```python
+from connectors.synthetic_carrier import (
+    CarrierOfferSearchRequest,
+    SyntheticCarrierProvider,
+)
+
+ports = frozenset({"BRSSZ", "DEHAM"})
+provider = SyntheticCarrierProvider(ports)
+request = CarrierOfferSearchRequest.model_validate(
+    {
+        "correlation_id": "1fbd1db9-ca0b-40de-bfd7-f5383c1a46f6",
+        "origin_locode": "DEHAM",
+        "dest_locode": "BRSSZ",
+        "equipment_or_unit": "40HC",
+        "quantity": 2,
+        "ready_date": "2026-11-28",
+    }
+)
+response = await provider.search(request)
+```
+
+Supported lanes cross Brazil exactly once (for example `DEHAM -> BRSSZ` or
+`BRSSZ -> DEHAM`). Unsupported lanes raise `UnsupportedLaneError`.
+
+## Determinism
+
+Amounts are pure synthetic pseudo-random decimals derived from:
+
+- the `synthetic-fcl-v1` seed version,
+- origin and destination UN/LOCODEs in request order,
+- the canonical equipment family (`20DV`, `40DV`, `40HC`; accepted aliases resolve to these), and
+- the cargo-ready date.
+
+Quantity changes the `MIR-...` offer reference, not per-unit amounts. Equipment
+aliases share canonical prices while charge lines echo the originally requested
+equipment token, because core matches those charge tokens verbatim. Charge
+amounts serialize in JSON as decimal strings and `expires_at` as an ISO UTC
+datetime.
+
+## Tests
+
+Tests use only the synthetic port catalog and `asyncio.run`; there is no live
+network, carrier API, HTTP adapter, database, or fixture dataset in this slice.
