@@ -65,6 +65,8 @@ describe('hybrid demo company scoping', () => {
     })
     await waitFor(() => expect(result.current.identity.data?.legalName).toBe(initialLegalName))
 
+    client.removeQueries({ queryKey: ['company-identity', organizationA.id], exact: true })
+
     act(() => {
       client.setQueryData(['session'], {
         ...sessionFixture,
