@@ -12,7 +12,7 @@ Per ADR-001, `apps/ai-engine` is a stateless Python 3.12 service with no databas
 
 This creates two strict engineering requirements for our AI agents:
 
-1. **Calibrated, injection-proof decisions for routing and confidence:** Standard generative LLMs are poorly calibrated when self-reporting confidence (often outputting `.95+` while hallucinating) and are vulnerable to indirect prompt injection from external customer emails.
+1. **Calibrated, constrained decisions for routing and confidence:** Standard generative LLMs are poorly calibrated when self-reporting confidence (often outputting `.95+` while hallucinating) and are vulnerable to indirect prompt injection from external customer emails.
 2. **Complete customs normalization during Stage 3 (`Extract`):** Because Stage 4 (`Price`) does not call an LLM, Stage 3 must normalize informal port/airport mentions into official `UN/LOCODE`s, validate `NCM` codes, standardize units (`0GP`, `40HC`, `WM_TON_M3`, `KG`), and anchor exact text quotes for the Split-Screen UI.
 
 ## Decision
@@ -23,7 +23,7 @@ This creates two strict engineering requirements for our AI agents:
 
 Instead of a generative LLM, Stage 2 uses **Jev** (`System One API` — cloud inference in production, compatible with Ollama `/v1/systemone` locally using open-weight decision models like `nimble` or `tev1`).
 
-- **Why Jev:** Jev reads up to 32K tokens and answers narrow typed questions (`Choice`, `Score`, `Noul`) in a single parallel pass, returning calibrated probabilities rather than prose. Because it cannot generate free text or tool calls, structured-output errors and prompt-injection takeovers drop to zero by construction.
+- **Why Jev:** Jev reads up to 32K tokens and answers narrow typed questions (`Choice`, `Score`, `Noul`) in a single parallel pass, returning calibrated probabilities rather than prose. The lack of free-text generation and tool calls limits the impact of prompt injection, but untrusted email content can still bias a decision. Deterministic validation and human review remain necessary safeguards; typed answers are not evidence that a decision is correct.
 - **Parallel questions evaluated per email:**
     - `intent_kind`: `Choice(["RFQ", "TARIFF_UPDATE", "OTHER"])`
     - `has_origin_and_destination`: `Noul()`
