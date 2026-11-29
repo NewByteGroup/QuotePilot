@@ -1,0 +1,7 @@
+{
+  "email": "tariff_update/004-fcl-tariff-revision.eml.md",
+  "classification": "TARIFF_UPDATE",
+  "expected": {},
+  "required_missing": [],
+  "notes": "synthetic; route, equipment, and prices appear in a rate schedule, not an RFQ"
+}

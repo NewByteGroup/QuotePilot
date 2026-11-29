@@ -1,0 +1,7 @@
+{
+  "email": "other/005-out-of-office-with-thread.eml.md",
+  "classification": "OTHER",
+  "expected": {},
+  "required_missing": [],
+  "notes": "synthetic; the active message is an autoresponder, despite the quoted prior RFQ"
+}
