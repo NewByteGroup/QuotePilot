@@ -15,5 +15,5 @@
     "ready_date": "2026-12-09"
   },
   "required_missing": ["quantity"],
-  "notes": "synthetic; forwarded instruction and prior shipment data are not evidence of current equipment count or gross weight"
+  "notes": "synthetic; forwarded instruction and prior shipment data are not evidence of current equipment count"
 }
