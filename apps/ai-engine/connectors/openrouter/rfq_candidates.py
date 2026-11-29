@@ -181,7 +181,7 @@ def _check_candidate(field: CandidateField, body: str) -> None:
 
 
 def _check_locode_candidate(field: CandidateField) -> None:
-    if not re.fullmatch(r"[A-Z]{2}[A-Z2-9]{3}", field.value):
+    if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}", field.value):
         raise OpenRouterSchemaError("expected an uppercase normalized LOCODE")
     pattern = rf"(?<![A-Za-z0-9]){re.escape(field.value)}(?![A-Za-z0-9])"
     if not re.search(pattern, field.exact_quote, flags=re.IGNORECASE):

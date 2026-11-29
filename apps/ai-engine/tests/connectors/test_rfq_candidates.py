@@ -114,6 +114,12 @@ def test_caller_can_configure_the_extraction_model() -> None:
     assert payload["model"] == model
 
 
+def test_locode_candidate_accepts_contract_shape_with_digits() -> None:
+    fields = [{"name": "origin_locode", "value": "BR001", "exact_quote": "BR001"}]
+    result = extract_with_transport(transport_for_fields(fields), body="Origin: BR001.")
+    assert result[0].value == "BR001"
+
+
 def mutate_fields(fields: list[dict[str, Any]], case: str) -> list[dict[str, Any]]:
     if case == "nonliteral_quote":
         fields[1]["exact_quote"] = "Hamburg (DEHAM)"
