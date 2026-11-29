@@ -380,6 +380,30 @@ def test_lifespan_loads_reference_extractor_from_environment(
     )
 
 
+@pytest.mark.parametrize("value", ["", "  "])
+def test_blank_classifier_primary_model_uses_default(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    import server.app as app_module
+    from connectors.openrouter.inbox_classifier import JEV_MODEL
+
+    models: list[str] = []
+    real = app_module.InboxClassifier
+
+    def recording(client: OpenRouterClient, *, model: str) -> Any:
+        models.append(model)
+        return real(client, model=model)
+
+    monkeypatch.setattr(app_module, "InboxClassifier", recording)
+    monkeypatch.setenv("AI_UC1_CLASSIFY_PRIMARY_MODEL", value)
+    monkeypatch.setenv("AI_UC1_CLASSIFY_FALLBACK_MODEL", "")
+    client = OpenRouterClient("test-key", transport=good_transport())
+
+    app_module._configure_runtime(create_app(TOKEN), client)
+
+    assert models == [JEV_MODEL]
+
+
 def patch_fixed_openrouter_factory(
     monkeypatch: pytest.MonkeyPatch, client: OpenRouterClient
 ) -> None:
