@@ -83,7 +83,11 @@ class DecisionClient(Protocol):
     """Structural async decision-client seam used by ``InboxClassifier``."""
 
     async def decide(self, request: DecideRequest) -> DecideResponse:
-        """Return provider decisions for the typed questions."""
+        """Return provider decisions for the typed questions.
+
+        Example:
+            >>> reply = await client.decide(request)
+        """
         ...
 
 
