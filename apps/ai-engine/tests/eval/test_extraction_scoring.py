@@ -103,19 +103,20 @@ def test_duplicate_predictions_are_rejected() -> None:
         )
 
 
-@pytest.mark.parametrize("gold_route", ["RFQ", "TARIFF_UPDATE"])
-def test_all_quote_coverage_is_independent_of_value_scoring(gold_route: str) -> None:
-    item = example()
-    if gold_route == "TARIFF_UPDATE":
-        item = Example(
-            Gold(
-                email="tariff_update/example.eml.md",
-                classification="TARIFF_UPDATE",
-                expected={},
-                required_missing=[],
-            ),
-            item.body,
-        )
+def tariff_example() -> Example:
+    return Example(
+        Gold(
+            email="tariff_update/example.eml.md",
+            classification="TARIFF_UPDATE",
+            expected={},
+            required_missing=[],
+        ),
+        example().body,
+    )
+
+
+@pytest.mark.parametrize("item", [example(), tariff_example()])
+def test_all_quote_coverage_is_independent_of_value_scoring(item: Example) -> None:
     evidence = {"source": "EMAIL_BODY", "exact_quote": "Reference: 40HC"}
     prediction = Actual.model_validate(
         {
@@ -127,7 +128,7 @@ def test_all_quote_coverage_is_independent_of_value_scoring(gold_route: str) -> 
         }
     )
     report = score([item], {item.gold.email: prediction})
-    assert report["routing_correct"] == (gold_route == "RFQ")
+    assert report["routing_correct"] == (item.gold.classification == "RFQ")
     assert report["correct_values_with_located_quote"] == 0
     assert report["quotes_returned"] == report["quotes_located"] == 2
 
