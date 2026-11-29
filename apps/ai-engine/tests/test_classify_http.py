@@ -1,0 +1,266 @@
+"""In-process tests for the private inbox classification HTTP endpoint."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from types import TracebackType
+from typing import Any, ClassVar, Self
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from connectors.openrouter import OpenRouterClient
+from connectors.openrouter.inbox_classifier import InboxClassifier
+from server.app import _ANSWER_TIMEOUT_SECONDS, build_app, create_app
+from tests.helpers import FakeOpenRouterTransport, fixture_text
+
+SERVICE_TOKEN = "test-service-token"
+SERVICE_HEADER = "X-Internal-Service-Key"
+SECRET_BODY = "Quote this confidential shipment"
+ORGANIZATION_ID = "5f021e5d-cdce-4a24-919f-7c742c34c138"
+
+
+def request_payload(**updates: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "correlation_id": "1fbd1db9-ca0b-40de-bfd7-f5383c1a46f6",
+        "subject": "RFQ: 2x40HC Santos to Hamburg",
+        "sender": "shipper@example.com",
+        "body_text": SECRET_BODY,
+        "attachment_metas": [],
+    }
+    payload.update(updates)
+    return payload
+
+
+def good_transport(**updates: Any) -> FakeOpenRouterTransport:
+    options: dict[str, Any] = {
+        "decisions_body": fixture_text("openrouter", "new", "inbox_decisions_200.json")
+    }
+    options.update(updates)
+    return FakeOpenRouterTransport(**options)
+
+
+def auth_headers() -> dict[str, str]:
+    return {SERVICE_HEADER: SERVICE_TOKEN}
+
+
+async def post_with_provider(
+    provider: FakeOpenRouterTransport,
+    *,
+    content: bytes | AsyncIterator[bytes] | None = None,
+    json_body: object | None = None,
+    headers: dict[str, str] | list[tuple[str, str]] | None = None,
+) -> httpx.Response:
+    async with OpenRouterClient("test-key", transport=provider) as client:
+        app = create_app(SERVICE_TOKEN, classifier=InboxClassifier(client))
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://ai-engine.test"
+        ) as gateway:
+            return await gateway.post(
+                "/v1/classify",
+                content=content,
+                json=json_body,
+                headers=headers if headers is not None else auth_headers(),
+            )
+
+
+def post_json(
+    provider: FakeOpenRouterTransport,
+    payload: object | None = None,
+    *,
+    headers: dict[str, str] | list[tuple[str, str]] | None = None,
+) -> httpx.Response:
+    body = request_payload() if payload is None else payload
+    return asyncio.run(post_with_provider(provider, json_body=body, headers=headers))
+
+
+def post_content(
+    provider: FakeOpenRouterTransport, content: bytes | AsyncIterator[bytes]
+) -> httpx.Response:
+    return asyncio.run(post_with_provider(provider, content=content))
+
+
+def assert_error(response: httpx.Response, status: int, code: str) -> None:
+    assert response.status_code == status
+    assert response.json() == {"error": code}
+
+
+def test_valid_go_shaped_request_returns_exact_classification() -> None:
+    provider = good_transport()
+
+    response = post_json(provider)
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "label": "RFQ",
+        "probabilities": {"RFQ": 0.9, "TARIFF_UPDATE": 0.05, "OTHER": 0.05},
+        "model": "typesafe/jev-1.14",
+    }
+    assert len(provider.decisions_requests) == 1
+
+
+@pytest.mark.parametrize("case", ["absent", "wrong", "duplicate"])
+def test_missing_wrong_or_duplicate_service_key_is_unauthorized(case: str) -> None:
+    headers: dict[str, str] | list[tuple[str, str]]
+    if case == "absent":
+        headers = {}
+    elif case == "wrong":
+        headers = {SERVICE_HEADER: "wrong-token"}
+    else:
+        headers = [(SERVICE_HEADER, SERVICE_TOKEN), (SERVICE_HEADER, SERVICE_TOKEN)]
+    provider = good_transport()
+
+    response = post_json(provider, headers=headers)
+
+    assert_error(response, 401, "unauthorized")
+    assert not provider.decisions_requests
+
+
+def test_malformed_json_is_rejected_without_reflecting_input() -> None:
+    provider = good_transport()
+    body = b'{"broken": ' + SECRET_BODY.encode()
+
+    response = post_content(provider, body)
+
+    assert_error(response, 422, "invalid_classify_request")
+    assert SECRET_BODY not in response.text
+    assert not provider.decisions_requests
+
+
+def test_organization_id_is_rejected_without_reflecting_input() -> None:
+    provider = good_transport()
+    payload = request_payload(organization_id=ORGANIZATION_ID)
+
+    response = post_json(provider, payload)
+
+    assert_error(response, 422, "invalid_classify_request")
+    assert ORGANIZATION_ID not in response.text
+    assert SECRET_BODY not in response.text
+    assert not provider.decisions_requests
+
+
+async def oversized_body() -> AsyncIterator[bytes]:
+    yield b" " * (64 * 1024)
+    yield b" " * (64 * 1024 + 1)
+
+
+def test_streamed_body_over_http_limit_is_rejected() -> None:
+    provider = good_transport()
+
+    response = post_content(provider, oversized_body())
+
+    assert_error(response, 413, "request_too_large")
+    assert not provider.decisions_requests
+
+
+def test_provider_rate_limit_is_retriable_for_core() -> None:
+    provider = good_transport(decisions_status=429)
+
+    response = post_json(provider)
+
+    assert_error(response, 429, "classification_rate_limited")
+    assert len(provider.decisions_requests) == 1
+
+
+@pytest.mark.parametrize("status", [401, 403, 500])
+def test_provider_auth_and_server_errors_are_sanitized(status: int) -> None:
+    provider = good_transport(decisions_status=status)
+
+    response = post_json(provider)
+
+    assert_error(response, 503, "classification_unavailable")
+    assert len(provider.decisions_requests) == 1
+
+
+def test_malformed_provider_success_shape_is_bad_gateway() -> None:
+    provider = good_transport(decisions_body="{}")
+
+    response = post_json(provider)
+
+    assert_error(response, 502, "invalid_provider_response")
+    assert len(provider.decisions_requests) == 1
+
+
+class SlowDecisionTransport(FakeOpenRouterTransport):
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0)
+        return await super().handle_async_request(request)
+
+
+def test_classifier_answer_deadline_returns_gateway_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("server.app._ANSWER_TIMEOUT_SECONDS", 0)
+    provider = SlowDecisionTransport(
+        decisions_body=fixture_text("openrouter", "new", "inbox_decisions_200.json")
+    )
+
+    response = post_json(provider)
+
+    assert_error(response, 504, "classification_timeout")
+
+
+def test_factory_rejects_missing_service_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("AI_ENGINE_SERVICE_TOKEN", raising=False)
+
+    with pytest.raises(ValueError, match="AI_ENGINE_SERVICE_TOKEN"):
+        build_app()
+
+
+@pytest.mark.parametrize("token", ["has spaces", "invalid-\u00fcmlaut"])
+def test_factory_rejects_invalid_service_token(
+    monkeypatch: pytest.MonkeyPatch, token: str
+) -> None:
+    monkeypatch.setenv("AI_ENGINE_SERVICE_TOKEN", token)
+
+    with pytest.raises(ValueError, match="visible ASCII"):
+        build_app()
+
+
+class FakeLifespanOpenRouterClient:
+    instances: ClassVar[list[FakeLifespanOpenRouterClient]] = []
+
+    def __init__(self) -> None:
+        self.closed = False
+        self.instances.append(self)
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.closed = True
+
+
+async def exercise_lifespan(app: FastAPI) -> None:
+    async with app.router.lifespan_context(app):
+        assert isinstance(app.state.classifier, InboxClassifier)
+
+
+def test_lifespan_constructs_and_closes_provider_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    FakeLifespanOpenRouterClient.instances.clear()
+    monkeypatch.setattr(
+        OpenRouterClient, "from_env", staticmethod(FakeLifespanOpenRouterClient)
+    )
+    app = create_app(SERVICE_TOKEN)
+
+    asyncio.run(exercise_lifespan(app))
+    asyncio.run(exercise_lifespan(app))
+
+    assert len(FakeLifespanOpenRouterClient.instances) == 2
+    assert all(client.closed for client in FakeLifespanOpenRouterClient.instances)
+
+
+def test_exported_answer_timeout_is_within_core_timeout() -> None:
+    assert 0 < _ANSWER_TIMEOUT_SECONDS < 60

@@ -26,3 +26,27 @@ Devin may only change `connectors/**` and `tests/**`.
 - `pip install -e ".[dev]"` — one-time env setup (or `uv pip install -e ".[dev]"`).
 - `make test-ai` (from the repo root, or `make test` here): `pytest` with coverage.
 - `make lint`: `ruff format --check`, `ruff check`, `mypy` (strict).
+
+## Private classify HTTP host
+
+`server.app` exposes only `POST /v1/classify` for core-api service-to-service
+classification. It is not a public API and does not expose OpenAPI/docs.
+
+Required exported environment variables:
+
+- `AI_ENGINE_SERVICE_TOKEN` — shared visible-ASCII token sent by core as the
+  exact `X-Internal-Service-Key` header.
+- `OPENROUTER_API_KEY` — provider credential used by the application lifespan.
+
+Optional: `AI_UC1_CLASSIFY_PRIMARY_MODEL` (defaults to `typesafe/jev-1.14`).
+
+Local startup:
+
+```sh
+uv sync --locked --extra dev
+uv run --no-sync uvicorn server.app:build_app --factory --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+Core configuration uses `AI_ENGINE_URL` and `AI_ENGINE_SERVICE_TOKEN`. This
+host currently supports classify only; no real traffic or live provider tests
+are part of this endpoint's test suite.
