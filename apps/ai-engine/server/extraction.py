@@ -31,7 +31,6 @@ from connectors.openrouter.rfq_candidates import (
     RFQCandidateExtractor,
 )
 
-REFERENCE_VERSION = "2026-11-10"
 AUDITOR_MODEL = "perplexity/pplx-decider-v1.2"
 _AUDIT_INSTRUCTIONS = (
     "For the candidate identified by this question key, is the normalized value "
@@ -98,6 +97,8 @@ class ExtractRequest(BaseModel):
         return body
 
 
+# RFC-004 sections 4 and 7: trusted pinned reference data supplies provenance for
+# deterministic support filtering; untrusted model output never does.
 class ReferenceData(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 

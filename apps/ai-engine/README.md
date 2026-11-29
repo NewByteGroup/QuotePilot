@@ -29,8 +29,9 @@ Devin may only change `connectors/**` and `tests/**`.
 
 ## Private classify HTTP host
 
-`server.app` exposes only `POST /v1/classify` for core-api service-to-service
-classification. It is not a public API and does not expose OpenAPI/docs.
+`server.app` exposes private core-api service-to-service classification and the
+bounded local extraction slice described below. It is not a public API and does
+not expose OpenAPI/docs.
 
 Required exported environment variables:
 
@@ -99,4 +100,10 @@ The pinned arrays above illustrate shape only; no fake production dataset is
 shipped under this version pin. This slice rejects nonempty parsed attachments,
 requires the upstream classification label to be `RFQ`,
 echoes the supplied classification, and never invents confidence or reference
-provenance when no audited candidates survive validation.
+provenance when no audited candidates survive validation. It currently returns
+`502 invalid_provider_response` when zero reference-backed candidates remain:
+core retries rather than parking the RFQ for review, so the production behavior
+must be decided before deployment.
+
+A configured but unreadable or invalid reference path fails process startup;
+leaving `AI_ENGINE_REFERENCE_DATA_PATH` unset or blank only disables extraction.

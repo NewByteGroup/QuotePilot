@@ -181,6 +181,34 @@ def test_bad_auth_organization_attachment_and_non_rfq_make_no_provider_calls() -
     assert not provider.requests
 
 
+@pytest.mark.parametrize(
+    ("updates", "status", "error_code"),
+    [
+        (
+            {
+                "parsed_markdown": [
+                    {"filename": "synthetic.csv", "markdown": "synthetic attachment"}
+                ]
+            },
+            422,
+            "invalid_extract_request",
+        ),
+        ({"body_text": "x" * (64 * 1024 + 1)}, 422, "invalid_extract_request"),
+        ({"body_text": "x" * (512 * 1024)}, 413, "request_too_large"),
+    ],
+)
+def test_extract_rejects_invalid_or_oversized_requests_without_provider_calls(
+    updates: dict[str, object], status: int, error_code: str
+) -> None:
+    provider = good_transport()
+
+    response = post_extract(provider, payload(**updates))
+
+    assert response.status_code == status
+    assert response.json() == {"error": error_code}
+    assert not provider.requests
+
+
 def test_audit_wrong_keys_or_bool_confidence_is_bad_provider_response() -> None:
     wrong_keys = post_extract(good_transport(decisions_body=audit_body(NAMES[:-1])))
     wrong_keys_provider_result = wrong_keys.json()
@@ -274,3 +302,25 @@ def test_environment_selects_extraction_and_auditor_models(
     assert json.loads(provider.decisions_requests[0].content)["model"] == auditor
     assert result.model_info.extractor_model == "anthropic/claude-haiku-5.5"
     assert result.model_info.auditor_model == "test/auditor-model"
+
+
+def chat_with_only_unknown_origin() -> str:
+    reply = json.loads(chat_with_unknown_origin())
+    choice = reply["choices"][0]
+    fields = json.loads(choice["message"]["content"])["fields"]
+    choice["message"]["content"] = json.dumps(
+        {"fields": [field for field in fields if field["name"] == "origin_locode"]}
+    )
+    return json.dumps(reply)
+
+
+def test_no_reference_backed_candidates_does_not_call_auditor() -> None:
+    unknown_body = BODY.replace("NLRTM", "AEBCD")
+    provider = good_transport(chat_body=chat_with_only_unknown_origin())
+
+    response = post_extract(provider, payload(body_text=unknown_body))
+
+    assert response.status_code == 502
+    assert response.json() == {"error": "invalid_provider_response"}
+    assert len(provider.chat_requests) == 1
+    assert not provider.decisions_requests
