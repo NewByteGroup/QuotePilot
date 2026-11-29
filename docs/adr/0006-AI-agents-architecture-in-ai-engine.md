@@ -33,7 +33,7 @@ Instead of a generative LLM, Stage 2 uses **Jev** (`System One API` — cloud in
     - `modal_hint`: `Choice(["FCL", "LCL", "AIR", "UNKNOWN"])`
 - **Auditable routing in code:** The probability thresholds that map Jev's output to `RFQ`, `TARIFF_UPDATE`, or `OTHER` (`status = IGNORED`) live as versioned code in the repository.
 
-### . Stage 3 (`Extract`) — 3-Step Deterministic DAG (`agents/rfq_extractor.py`)
+### 2. Stage 3 (`Extract`) — 3-Step Deterministic DAG (`agents/rfq_extractor.py`)
 
 When Stage 2 classifies an email as `RFQ`, Stage 3 runs a strict three-step pipeline:
 
