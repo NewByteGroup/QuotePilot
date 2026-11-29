@@ -38,13 +38,26 @@ Required exported environment variables:
   exact `X-Internal-Service-Key` header.
 - `OPENROUTER_API_KEY` — provider credential used by the application lifespan.
 
-Optional: `AI_UC1_CLASSIFY_PRIMARY_MODEL` (defaults to `typesafe/jev-1.14`)
-and `AI_UC1_CLASSIFY_FALLBACK_MODEL` (defaults to
-`perplexity/pplx-decider-flash-v1.2`). Set the fallback variable blank to
-disable fallback. When the configured fallback differs from the primary, the
-host makes at most one failover after a retryable provider status
-(408/425/429/5xx), transport failure, or 25-second primary timeout. The shared
-provider client and overall 45-second request deadline still apply.
+Model selectors are non-secret configuration read once at process startup;
+restart the service after changing them. The runtime does not auto-load `.env`.
+
+| Variable | Default | Required capability |
+|---|---|---|
+| `AI_UC1_CLASSIFY_PRIMARY_MODEL` | `typesafe/jev-1.14` | typed decision answers |
+| `AI_UC1_CLASSIFY_FALLBACK_MODEL` | `perplexity/pplx-decider-flash-v1.2` | typed decision answers |
+| `AI_UC2_RFQ_PRIMARY_MODEL` | `anthropic/claude-haiku-5.5` | strict JSON-schema chat output |
+| `AI_UC4_AUDITOR_PRIMARY_MODEL` | `perplexity/pplx-decider-v1.2` | typed Noul decision answers |
+
+Set the classification fallback variable blank to disable fallback. Only
+classification currently has failover: when the configured fallback differs
+from the primary, the host makes at most one failover after a retryable
+provider status (408/425/429/5xx), transport failure, or 25-second primary
+timeout. Extraction and audit selectors have no fallback. The shared provider
+client and overall 45-second request deadline still apply. Extraction results
+report the actual model identifiers returned by the provider, which may differ
+from requested slugs. Tariff extraction and production embeddings do not exist
+in this slice; offline benchmark model pins are separate from these runtime
+selectors.
 
 For key rotation (ADR-005), configure `AI_ENGINE_PREVIOUS_SERVICE_TOKEN`
 on the ai-engine temporarily. Both keys are accepted until core-api is using

@@ -39,7 +39,9 @@ from connectors.openrouter.inbox_classifier import (
     ClassifyRequest,
     InboxClassifier,
 )
+from connectors.openrouter.rfq_candidates import EXTRACTION_MODEL
 from server.extraction import (
+    AUDITOR_MODEL,
     ExtractionResult,
     ExtractRequest,
     ReferenceData,
@@ -223,7 +225,14 @@ def _extractor_from_env(client: OpenRouterClient) -> RFQExtraction | None:
         raise ValueError(
             "invalid AI_ENGINE_REFERENCE_DATA_PATH or reference dataset"
         ) from None
-    return RFQExtraction(client, refs)
+    return RFQExtraction(
+        client,
+        refs,
+        extractor_model=os.getenv("AI_UC2_RFQ_PRIMARY_MODEL", "").strip()
+        or EXTRACTION_MODEL,
+        auditor_model=os.getenv("AI_UC4_AUDITOR_PRIMARY_MODEL", "").strip()
+        or AUDITOR_MODEL,
+    )
 
 
 @asynccontextmanager

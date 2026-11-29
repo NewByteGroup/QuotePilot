@@ -4,13 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from connectors.openrouter import OpenRouterClient
-from server.app import create_app
-from server.extraction import ReferenceData, RFQExtraction
+from connectors.openrouter.rfq_candidates import EXTRACTION_MODEL
+from server.app import _extractor_from_env, create_app
+from server.extraction import (
+    AUDITOR_MODEL,
+    ExtractionResult,
+    ExtractRequest,
+    ReferenceData,
+    RFQExtraction,
+)
 from tests.helpers import FakeOpenRouterTransport, fixture_text
 
 TOKEN = "test-service-token"
@@ -212,3 +221,56 @@ def test_unlisted_origin_is_omitted_before_audit() -> None:
     candidates = audit["state"]["untrusted_candidates"]
     assert all(field["field"] != "origin_locode" for field in candidates)
     assert "AEBCD" not in json.dumps(candidates)
+
+
+def write_reference_file(path: Path) -> None:
+    path.write_text(
+        json.dumps(
+            {
+                "version": "2026-11-10",
+                "locodes": ["NLRTM", "BRSSZ"],
+                "ncm": ["12345678"],
+            }
+        )
+    )
+
+
+def configure_model_env(monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    if case == "custom":
+        monkeypatch.setenv("AI_UC2_RFQ_PRIMARY_MODEL", " test/custom-extractor ")
+        monkeypatch.setenv("AI_UC4_AUDITOR_PRIMARY_MODEL", " test/custom-auditor ")
+    elif case == "blank":
+        monkeypatch.setenv("AI_UC2_RFQ_PRIMARY_MODEL", "")
+        monkeypatch.setenv("AI_UC4_AUDITOR_PRIMARY_MODEL", "  ")
+    else:
+        monkeypatch.delenv("AI_UC2_RFQ_PRIMARY_MODEL", raising=False)
+        monkeypatch.delenv("AI_UC4_AUDITOR_PRIMARY_MODEL", raising=False)
+
+
+async def extract_through_env(
+    provider: FakeOpenRouterTransport,
+) -> ExtractionResult:
+    async with OpenRouterClient("test-key", transport=provider) as client:
+        service = _extractor_from_env(client)
+        assert service is not None
+        return await service.extract(ExtractRequest.model_validate(payload()))
+
+
+@pytest.mark.parametrize("case", ["custom", "unset", "blank"])
+def test_environment_selects_extraction_and_auditor_models(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str
+) -> None:
+    reference_file = tmp_path / "refs.json"
+    write_reference_file(reference_file)
+    monkeypatch.setenv("AI_ENGINE_REFERENCE_DATA_PATH", str(reference_file))
+    configure_model_env(monkeypatch, case)
+    provider = good_transport()
+
+    result = asyncio.run(extract_through_env(provider))
+
+    extractor = "test/custom-extractor" if case == "custom" else EXTRACTION_MODEL
+    auditor = "test/custom-auditor" if case == "custom" else AUDITOR_MODEL
+    assert json.loads(provider.chat_requests[0].content)["model"] == extractor
+    assert json.loads(provider.decisions_requests[0].content)["model"] == auditor
+    assert result.model_info.extractor_model == "anthropic/claude-haiku-5.5"
+    assert result.model_info.auditor_model == "test/auditor-model"
