@@ -67,11 +67,13 @@ func (i Incoterm) known() bool {
 type Category string
 
 const (
-	CategoryIntlFreight     Category = "INTL_FREIGHT"
-	CategoryOriginCharges   Category = "ORIGIN_CHARGES"
-	CategoryTerminalStorage Category = "TERMINAL_STORAGE_THC"
-	CategoryCustomsDispatch Category = "CUSTOMS_DISPATCH"
-	CategorySurcharge       Category = "SURCHARGE"
+	CategoryIntlFreight        Category = "INTL_FREIGHT"
+	CategoryOriginCharges      Category = "ORIGIN_CHARGES"
+	CategoryTerminalStorage    Category = "TERMINAL_STORAGE_THC"
+	CategoryCustomsDispatch    Category = "CUSTOMS_DISPATCH"
+	CategorySurcharge          Category = "SURCHARGE"
+	CategoryInsurance          Category = "INSURANCE"
+	CategoryDestinationCharges Category = "DESTINATION_CHARGES"
 )
 
 // PayloadGroup is the customer-facing payload grouping (RFC-001 §5,
@@ -114,6 +116,18 @@ const (
 	ChargeTerminal          ChargeCategory = "TERMINAL"
 	ChargeCustoms           ChargeCategory = "CUSTOMS"
 	ChargeOther             ChargeCategory = "OTHER"
+)
+
+// ChargeBasis mirrors app.charge_basis (0019): how a private tariff row
+// is rated — flat per shipment (PER_PROCESS), per container, per
+// weight-or-measure (PER_WM, the LCL/AIR convention) or per kilogram.
+type ChargeBasis string
+
+const (
+	BasisPerProcess   ChargeBasis = "PER_PROCESS"
+	BasisPerContainer ChargeBasis = "PER_CONTAINER"
+	BasisPerWM        ChargeBasis = "PER_WM"
+	BasisPerKg        ChargeBasis = "PER_KG"
 )
 
 // SourceType mirrors app.line_source_type.

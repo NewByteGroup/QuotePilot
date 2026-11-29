@@ -59,23 +59,29 @@ type Input struct {
 // TariffCandidate mirrors app.private_tariffs columns the engine needs,
 // plus BatchActivatedAt joined from private_tariff_batches (spec §2).
 type TariffCandidate struct {
-	ID                uuid.UUID        `json:"id"`
-	BatchID           uuid.UUID        `json:"batch_id"`
-	CarrierOrAgent    string           `json:"carrier_or_agent"`
-	Modal             Modal            `json:"modal"`
-	OriginLOCODE      string           `json:"origin_locode"`
-	DestLOCODE        string           `json:"dest_locode"`
-	EquipmentOrUnit   string           `json:"equipment_or_unit"`
-	ChargeCategory    ChargeCategory   `json:"charge_category"`
-	ChargeCode        string           `json:"charge_code"`
-	Currency          string           `json:"currency"`
-	NetAmount         decimal.Decimal  `json:"net_amount"`
-	MinAmount         *decimal.Decimal `json:"min_amount,omitempty"`
-	SearchDescription string           `json:"search_description"`
-	ValidFrom         time.Time        `json:"valid_from"`
-	ValidUntil        time.Time        `json:"valid_until"`
-	IsRemoved         bool             `json:"is_removed"`
-	CreatedAt         time.Time        `json:"created_at"`
+	ID              uuid.UUID        `json:"id"`
+	BatchID         uuid.UUID        `json:"batch_id"`
+	CarrierOrAgent  string           `json:"carrier_or_agent"`
+	Modal           Modal            `json:"modal"`
+	OriginLOCODE    string           `json:"origin_locode"`
+	DestLOCODE      string           `json:"dest_locode"`
+	EquipmentOrUnit string           `json:"equipment_or_unit"`
+	ChargeCategory  ChargeCategory   `json:"charge_category"`
+	ChargeCode      string           `json:"charge_code"`
+	Currency        string           `json:"currency"`
+	NetAmount       decimal.Decimal  `json:"net_amount"`
+	MinAmount       *decimal.Decimal `json:"min_amount,omitempty"`
+	// ChargeBasis/AllIn come from 0019's private_tariffs columns; the
+	// weight-break vocabulary is the standard tariff brackets (empty
+	// when the row carries no break).
+	ChargeBasis       ChargeBasis `json:"charge_basis"`
+	WeightBreak       string      `json:"weight_break"`
+	AllIn             bool        `json:"all_in"`
+	SearchDescription string      `json:"search_description"`
+	ValidFrom         time.Time   `json:"valid_from"`
+	ValidUntil        time.Time   `json:"valid_until"`
+	IsRemoved         bool        `json:"is_removed"`
+	CreatedAt         time.Time   `json:"created_at"`
 	// BatchActivatedAt is NULL while the batch is PENDING_REVIEW; nil
 	// rows are never eligible (spec §4 step 3).
 	BatchActivatedAt *time.Time `json:"batch_activated_at,omitempty"`
@@ -322,6 +328,16 @@ func (r TariffCandidate) validateShape() error {
 	default:
 		return fmt.Errorf("unknown charge category %q", r.ChargeCategory)
 	}
+	switch r.ChargeBasis {
+	case BasisPerProcess, BasisPerContainer, BasisPerWM, BasisPerKg:
+	default:
+		return fmt.Errorf("unknown charge basis %q", r.ChargeBasis)
+	}
+	switch r.WeightBreak {
+	case "", "MIN", "-45", "+45", "+100", "+300", "+500", "+1000":
+	default:
+		return fmt.Errorf("unknown weight break %q", r.WeightBreak)
+	}
 	if r.ValidFrom.IsZero() || r.ValidUntil.IsZero() {
 		return errors.New("valid_from and valid_until required")
 	}
@@ -343,7 +359,8 @@ func (f FixedFee) validate() error {
 	}
 	switch f.Category {
 	case CategoryIntlFreight, CategoryOriginCharges, CategoryTerminalStorage,
-		CategoryCustomsDispatch, CategorySurcharge:
+		CategoryCustomsDispatch, CategorySurcharge, CategoryInsurance,
+		CategoryDestinationCharges:
 		return nil
 	default:
 		return fmt.Errorf("unknown category %q", f.Category)
