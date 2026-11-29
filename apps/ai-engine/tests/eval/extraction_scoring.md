@@ -33,7 +33,9 @@ omissions, correct values whose quotes can be located, and filled fields
 explicitly labelled required-but-missing. Denominators are `cases`,
 `expected_fields`, and `required_missing_fields`. Routing mistakes count as
 missed extraction for gold RFQs; non-RFQs only contribute to routing. Fields
-not annotated in the corpus are outside these counts.
+not annotated in the corpus are outside these counts. A misrouted RFQ still
+contributes to the required-missing denominator, but cannot count as a
+fabrication because its extraction fields are not scored.
 
 Quote location uses NFKC, case-folding and collapsed whitespace against
 `EMAIL_BODY`; this does not prove that a quote supports a value. Attachment

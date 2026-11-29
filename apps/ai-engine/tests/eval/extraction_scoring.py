@@ -15,6 +15,10 @@ CORPUS = Path(__file__).parent
 type Label = Literal["RFQ", "TARIFF_UPDATE", "OTHER"]
 
 
+class ScoringInputError(ValueError):
+    """An input error with a diagnostic that does not include prediction data."""
+
+
 class Gold(BaseModel):
     """Manually curated labels for one email."""
 
@@ -75,16 +79,23 @@ class Counts:
 
 
 def _load_example(corpus: Path, label_file: Path) -> Example:
-    gold = Gold.model_validate_json(label_file.read_bytes())
+    try:
+        gold = Gold.model_validate_json(label_file.read_bytes())
+    except ValidationError as exc:
+        raise ScoringInputError(f"{label_file.name}: invalid label schema") from exc
     route_dir = gold.classification.lower()
     parts = Path(gold.email).parts
     if len(parts) != 2 or parts[0] != route_dir or not parts[1].endswith(".eml.md"):
-        raise ValueError(f"{label_file.name}: invalid email path or category")
+        raise ScoringInputError(f"{label_file.name}: invalid email path or category")
     missing = set(gold.required_missing)
     if len(missing) != len(gold.required_missing) or missing & gold.expected.keys():
-        raise ValueError(f"{label_file.name}: inconsistent required-missing fields")
+        raise ScoringInputError(
+            f"{label_file.name}: inconsistent required-missing fields"
+        )
     if gold.classification != "RFQ" and (gold.expected or missing):
-        raise ValueError(f"{label_file.name}: extraction labels require RFQ routing")
+        raise ScoringInputError(
+            f"{label_file.name}: extraction labels require RFQ routing"
+        )
     body = (corpus / "emails" / gold.email).read_text(encoding="utf-8")
     return Example(gold=gold, body=body)
 
@@ -95,13 +106,13 @@ def load_corpus(corpus: Path) -> list[Example]:
         _load_example(corpus, path) for path in sorted(corpus.glob("labels/*.json"))
     ]
     if not rows or len({row.gold.email for row in rows}) != len(rows):
-        raise ValueError("corpus must have unique, nonempty email labels")
+        raise ScoringInputError("corpus must have unique, nonempty email labels")
     files = {
         path.relative_to(corpus / "emails").as_posix()
         for path in (corpus / "emails").glob("*/*.eml.md")
     }
     if files != {row.gold.email for row in rows}:
-        raise ValueError("corpus emails and labels do not match")
+        raise ScoringInputError("corpus emails and labels do not match")
     return rows
 
 
@@ -138,7 +149,7 @@ def score(corpus: list[Example], actual: dict[str, Actual]) -> dict[str, int]:
     """Count exact outcomes, e.g. ``score(load_corpus(CORPUS), predictions)``."""
     ids = {row.gold.email for row in corpus}
     if not ids or len(ids) != len(corpus) or ids != actual.keys():
-        raise ValueError("prediction IDs must exactly match corpus IDs")
+        raise ScoringInputError("prediction IDs must exactly match corpus IDs")
     counts = Counts()
     for row in corpus:
         _score_example(counts, row, actual[row.gold.email])
@@ -148,7 +159,7 @@ def score(corpus: list[Example], actual: dict[str, Actual]) -> dict[str, int]:
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result = dict(pairs)
     if len(result) != len(pairs):
-        raise ValueError("prediction JSON contains duplicate keys")
+        raise ScoringInputError("prediction JSON contains duplicate keys")
     return result
 
 
@@ -167,7 +178,13 @@ def _main() -> int:
         rows = load_corpus(args.corpus)
         predictions = parse_predictions(args.predictions.read_bytes())
         report = score(rows, predictions)
-    except (OSError, ValueError, ValidationError) as exc:
+    except ScoringInputError as exc:
+        parser.exit(1, f"Scoring failed: {exc}; no report emitted.\n")
+    except json.JSONDecodeError as exc:
+        parser.exit(
+            1, f"Invalid prediction JSON at line {exc.lineno}, column {exc.colno}.\n"
+        )
+    except (OSError, ValueError) as exc:
         parser.exit(1, f"Scoring failed ({type(exc).__name__}); no report emitted.\n")
     print(json.dumps(report, indent=2))
     return 0
