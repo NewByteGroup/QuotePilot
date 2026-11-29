@@ -1,3 +1,8 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -53,6 +58,8 @@ def test_score_separates_values_evidence_and_fabrication() -> None:
     assert report["expected_fields"] == 2
     assert report["correct_values"] == 2
     assert report["correct_values_with_located_quote"] == 1
+    assert report["quotes_returned"] == 2
+    assert report["quotes_located"] == 1
     assert report["required_missing_fields"] == 1
     assert report["fabricated_required_fields"] == 1
 
@@ -94,3 +101,49 @@ def test_duplicate_predictions_are_rejected() -> None:
             b'{"example":{"classification":{"label":"RFQ"}},'
             b'"example":{"classification":{"label":"OTHER"}}}'
         )
+
+
+def test_all_quote_coverage_includes_wrong_and_unannotated_values() -> None:
+    item = example()
+    evidence = {"source": "EMAIL_BODY", "exact_quote": "Reference: 40HC"}
+    prediction = Actual.model_validate(
+        {
+            "classification": {"label": "RFQ"},
+            "fields": {
+                "incoterm": {"value": "CIF", "evidence": evidence},
+                "gross_weight_kg": {"value": "1", "evidence": evidence},
+            },
+        }
+    )
+    report = score([item], {item.gold.email: prediction})
+    assert report["correct_values_with_located_quote"] == 0
+    assert report["quotes_returned"] == report["quotes_located"] == 2
+
+
+def _run_cli(predictions: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(CORPUS / "extraction_scoring.py"), str(predictions)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_cli_outputs_json_for_complete_predictions(tmp_path: Path) -> None:
+    predictions = tmp_path / "predictions.json"
+    rows = load_corpus(CORPUS)
+    payload = {row.gold.email: {"classification": {"label": "OTHER"}} for row in rows}
+    predictions.write_text(json.dumps(payload), encoding="utf-8")
+    result = _run_cli(predictions)
+    assert result.returncode == 0
+    assert result.stderr == ""
+    assert json.loads(result.stdout)["cases"] == len(rows)
+
+
+def test_cli_fails_without_output_on_incomplete_predictions(tmp_path: Path) -> None:
+    predictions = tmp_path / "predictions.json"
+    predictions.write_text("{}", encoding="utf-8")
+    result = _run_cli(predictions)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "prediction IDs must exactly match corpus IDs" in result.stderr

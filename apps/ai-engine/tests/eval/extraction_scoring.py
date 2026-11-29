@@ -73,6 +73,8 @@ class Counts:
     expected_fields: int = 0
     correct_values: int = 0
     correct_values_with_located_quote: int = 0
+    quotes_returned: int = 0
+    quotes_located: int = 0
     omitted_expected_fields: int = 0
     required_missing_fields: int = 0
     fabricated_required_fields: int = 0
@@ -130,19 +132,27 @@ def _located(evidence: Evidence | None, normalized_body: str) -> bool:
 def _score_example(counts: Counts, row: Example, predicted: Actual) -> None:
     counts.cases += 1
     counts.routing_correct += predicted.classification.label == row.gold.classification
+    body = _normalized(row.body)
+    _score_returned_quotes(counts, predicted.fields or {}, body)
     if row.gold.classification != "RFQ":
         return
     fields = (predicted.fields or {}) if predicted.classification.label == "RFQ" else {}
     counts.expected_fields += len(row.gold.expected)
     counts.required_missing_fields += len(row.gold.required_missing)
     counts.fabricated_required_fields += len(fields.keys() & row.gold.required_missing)
-    body = _normalized(row.body)
     for key, expected in row.gold.expected.items():
         result = fields.get(key)
         counts.omitted_expected_fields += result is None
         if result is not None and result.value == expected:
             counts.correct_values += 1
             counts.correct_values_with_located_quote += _located(result.evidence, body)
+
+
+def _score_returned_quotes(counts: Counts, fields: dict[str, Field], body: str) -> None:
+    for field in fields.values():
+        if field.evidence is not None:
+            counts.quotes_returned += 1
+            counts.quotes_located += _located(field.evidence, body)
 
 
 def score(corpus: list[Example], actual: dict[str, Actual]) -> dict[str, int]:

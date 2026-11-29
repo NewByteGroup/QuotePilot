@@ -37,6 +37,9 @@ not annotated in the corpus are outside these counts. A misrouted RFQ still
 contributes to the required-missing denominator, but cannot count as a
 fabrication because its extraction fields are not scored.
 
+Separately, `quotes_located / quotes_returned` measures location across all
+returned evidence, including wrong or unannotated values and misrouted
+messages. An empty quote or an unavailable source does not count as located.
 Quote location uses NFKC, case-folding and collapsed whitespace against
 `EMAIL_BODY`; this does not prove that a quote supports a value. Attachment
 content is not available in this corpus, and confidence calibration,
