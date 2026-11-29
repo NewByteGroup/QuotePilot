@@ -40,7 +40,7 @@ _MAX_REQUEST_BYTES = 128 * 1024
 _ANSWER_TIMEOUT_SECONDS = 45
 _FALLBACK_MODEL = "perplexity/pplx-decider-flash-v1.2"
 _PRIMARY_TIMEOUT_SECONDS = 25
-_LOG = logging.getLogger("uvicorn.error")
+_LOG = logging.getLogger("quotepilot.ai_engine.requests")
 _SERVICE_HEADER = "X-Internal-Service-Key"
 
 

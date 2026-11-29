@@ -59,8 +59,11 @@ Local startup:
 
 ```sh
 uv sync --locked --extra dev
-uv run --no-sync uvicorn server.app:build_app --factory --host 127.0.0.1 --port 8000 --no-access-log
+uv run --no-sync python -m server
 ```
+
+The module runner uses loopback `127.0.0.1` and port `8000` by default; set
+`PORT` to choose another local port. Request logs are emitted as bare JSON.
 
 Core configuration uses `AI_ENGINE_URL` and `AI_ENGINE_SERVICE_TOKEN`. This
 host currently supports classify only; no real traffic or live provider tests
