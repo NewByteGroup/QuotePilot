@@ -16,6 +16,7 @@ from fastapi import FastAPI
 
 from connectors.openrouter import OpenRouterClient
 from connectors.openrouter.inbox_classifier import JEV_MODEL, InboxClassifier
+from server.__main__ import request_log_config
 from server.app import _ANSWER_TIMEOUT_SECONDS, build_app, create_app
 from tests.helpers import FakeOpenRouterTransport, fixture_text
 
@@ -256,12 +257,17 @@ def test_valid_request_emits_correlated_key_only_log(
 ) -> None:
     provider = good_transport()
 
-    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+    with caplog.at_level(logging.INFO, logger="quotepilot.ai_engine.requests"):
         response = post_json(provider)
 
     assert response.status_code == 200
-    message = caplog.records[-1].getMessage()
-    payload = json.loads(message)
+    record = caplog.records[-1]
+    formatter = request_log_config()["formatters"]["quotepilot_json"]["format"]
+    message = logging.Formatter(formatter).format(record)
+    assert_request_log_payload(json.loads(message), message)
+
+
+def assert_request_log_payload(payload: dict[str, Any], message: str) -> None:
     assert set(payload) == {"correlation_id", "route", "status", "latency_ms"}
     assert UUID(payload["correlation_id"])
     assert payload["route"] == "/v1/classify"
@@ -288,6 +294,38 @@ def test_classifier_answer_deadline_returns_gateway_timeout(
     response = post_json(provider)
 
     assert_error(response, 504, "classification_timeout")
+
+
+class TimeoutPrimaryDecisionTransport(FakeOpenRouterTransport):
+    def __init__(self, *, stall_fallback: bool = False, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._stall_fallback = stall_fallback
+        self.attempted_models: list[str] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.attempted_models.append(json.loads(request.content)["model"])
+        if len(self.attempted_models) == 1 or self._stall_fallback:
+            await asyncio.Event().wait()
+        return await super().handle_async_request(request)
+
+
+@pytest.mark.parametrize(("stall_fallback", "status"), [(False, 200), (True, 504)])
+def test_retryable_primary_timeout_falls_back_within_outer_deadline(
+    monkeypatch: pytest.MonkeyPatch, stall_fallback: bool, status: int
+) -> None:
+    monkeypatch.setattr("server.app._PRIMARY_TIMEOUT_SECONDS", 0)
+    monkeypatch.setattr("server.app._ANSWER_TIMEOUT_SECONDS", 0.1)
+    provider = TimeoutPrimaryDecisionTransport(
+        stall_fallback=stall_fallback,
+        decisions_body=fixture_text("openrouter", "new", "inbox_decisions_200.json"),
+    )
+
+    response = post_json(provider, fallback_model="test/fallback-model")
+
+    assert provider.attempted_models == [JEV_MODEL, "test/fallback-model"]
+    assert response.status_code == status
+    if status == 504:
+        assert response.json() == {"error": "classification_timeout"}
 
 
 def test_factory_rejects_missing_service_token(

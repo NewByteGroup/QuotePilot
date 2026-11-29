@@ -1,0 +1,43 @@
+"""Loopback module runner for the private ai-engine HTTP host.
+
+Example:
+    ``python -m server`` starts the factory app on 127.0.0.1 using ``PORT`` or
+    8000, with request logs emitted as bare JSON messages.
+"""
+
+from __future__ import annotations
+
+import os
+from copy import deepcopy
+from typing import Any
+
+import uvicorn
+from uvicorn.config import LOGGING_CONFIG
+
+
+def request_log_config() -> dict[str, Any]:
+    """Return uvicorn logging config with bare-JSON request logs."""
+    config = deepcopy(LOGGING_CONFIG)
+    config["formatters"]["quotepilot_json"] = {"format": "%(message)s"}
+    config["handlers"]["quotepilot_json"] = {
+        "class": "logging.StreamHandler",
+        "formatter": "quotepilot_json",
+        "stream": "ext://sys.stdout",
+    }
+    config["loggers"]["quotepilot.ai_engine.requests"] = {
+        "handlers": ["quotepilot_json"],
+        "level": "INFO",
+        "propagate": False,
+    }
+    return config
+
+
+if __name__ == "__main__":
+    uvicorn.run(
+        "server.app:build_app",
+        factory=True,
+        host="127.0.0.1",
+        port=int(os.getenv("PORT", "8000")),
+        access_log=False,
+        log_config=request_log_config(),
+    )
