@@ -97,8 +97,8 @@ docker run --rm -p 127.0.0.1:8000:8000 -e AI_ENGINE_SERVICE_TOKEN -e OPENROUTER_
 
 The local command publishes only to loopback. The existing GitHub Actions
 workflow publishes the image to GHCR on updates to develop or main once the
-Dockerfile lands; it does not redeploy ai-engine on Railway. The image currently
-supports classify only.
+Dockerfile lands; it does not redeploy ai-engine on Railway. The image includes
+classify plus the reference-gated extraction wiring described below.
 
 Core configuration uses `AI_ENGINE_URL` and `AI_ENGINE_SERVICE_TOKEN`. The
 test suite uses mocked providers, with no real traffic or live calls.
@@ -128,3 +128,31 @@ must be decided before deployment.
 
 A configured but unreadable or invalid reference path fails process startup;
 leaving `AI_ENGINE_REFERENCE_DATA_PATH` unset or blank only disables extraction.
+
+## Reference snapshot preflight
+
+Validate an actual reviewed and versioned external reference file offline before
+configuring any environment:
+
+```sh
+uv run --no-sync python -m server.check_reference_data /path/to/reference.json
+```
+
+The command performs no network access and does not start the server. It checks
+only the trusted snapshot's pinned shape and count summary; it does not prove
+authenticity, completeness, coverage, or provenance. Failure output is static
+and does not echo file contents or paths.
+
+Use official source material for review: UNECE publishes UN/LOCODE at
+<https://unlocode.unece.org/publications/>, and Receita Federal publishes NCM
+downloads at
+<https://www.gov.br/receitafederal/pt-br/assuntos/aduana-e-comercio-exterior/classificacao-fiscal-de-mercadorias/download-ncm-nomenclatura-comum-do-mercosul>.
+The `2026-11-10` pin is core's provisional snapshot version, not permission to
+stamp a current download with an older version. The file must be independently
+reviewed and assigned the pinned version only when that provenance is correct.
+
+For the development Railway environment, set `AI_ENGINE_REFERENCE_DATA_PATH`
+only after the approved file is staged and readable by the runtime. Do not put
+personal data or test fixtures in that file. Validate the shape with this
+preflight, then test extraction with synthetic HTTP payloads before exercising
+the worker path. This runbook does not authorize or include deployment commands.
