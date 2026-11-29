@@ -106,5 +106,14 @@ the fraction of labelled relevant rows in the first three results, and
 is a smoke test, not a production acceptance threshold. Expand the corpus
 before using results to set a launch gate.
 
-Offline baseline for `synthetic-fcl-v1`: Recall@3 **0.625**, MRR **0.3542**.
-These are baseline scores, not model scores.
+Observed results for `synthetic-fcl-v1` (one live OpenRouter batch, four
+queries, eleven candidates, 1024 dimensions):
+
+| Ranker | Recall@3 | MRR |
+| --- | ---: | ---: |
+| Offline ID baseline | 0.625 | 0.3542 |
+| Qwen3 Embedding 8B | 0.875 | 1.0000 |
+
+The first result was relevant for all four queries, but a second relevant
+tariff for `import-flexible` ranked fourth. This is one synthetic smoke
+result, not a production acceptance threshold.

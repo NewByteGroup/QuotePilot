@@ -168,6 +168,11 @@ def evaluate(benchmark: Benchmark, vectors: dict[str, Vector] | None) -> Report:
     }
 
 
+def _check_model(reported: str) -> None:
+    if not reported.isascii() or reported.lower() != MODEL:
+        raise ModelPinError("embedding response did not identify the pinned model")
+
+
 async def _fetch_vectors(benchmark: Benchmark) -> dict[str, Vector]:
     rows = (*benchmark.queries, *benchmark.candidates)
     async with OpenRouterClient.from_env() as client:
@@ -175,8 +180,7 @@ async def _fetch_vectors(benchmark: Benchmark) -> dict[str, Vector]:
             EmbeddingRequest(model=MODEL, input=[row.text for row in rows]),
             expected_dimensions=DIMENSIONS,
         )
-    if reply.model != MODEL:
-        raise ModelPinError("embedding response did not identify the pinned model")
+    _check_model(reply.model)
     return {
         row.id: unit_vector(item.embedding)
         for row, item in zip(rows, reply.data, strict=True)

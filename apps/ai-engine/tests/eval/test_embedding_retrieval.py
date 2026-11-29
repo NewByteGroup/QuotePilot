@@ -5,11 +5,22 @@ import pytest
 from tests.eval.embedding_retrieval import (
     DIMENSIONS,
     MODEL,
+    ModelPinError,
+    _check_model,
     eligible_candidates,
     evaluate,
     load_benchmark,
     unit_vector,
 )
+
+
+def test_model_pin_accepts_provider_capitalization_only() -> None:
+    _check_model(MODEL)
+    _check_model("Qwen/Qwen3-Embedding-8B")
+    with pytest.raises(ModelPinError):
+        _check_model("Qwen/Qwen3-Embedding-4B")
+    with pytest.raises(ModelPinError):
+        _check_model(f"{MODEL}:latest")
 
 
 def test_routes_and_equipment_filter_before_ranking() -> None:
