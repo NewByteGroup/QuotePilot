@@ -103,8 +103,19 @@ def test_duplicate_predictions_are_rejected() -> None:
         )
 
 
-def test_all_quote_coverage_includes_wrong_and_unannotated_values() -> None:
+@pytest.mark.parametrize("gold_route", ["RFQ", "TARIFF_UPDATE"])
+def test_all_quote_coverage_is_independent_of_value_scoring(gold_route: str) -> None:
     item = example()
+    if gold_route == "TARIFF_UPDATE":
+        item = Example(
+            Gold(
+                email="tariff_update/example.eml.md",
+                classification="TARIFF_UPDATE",
+                expected={},
+                required_missing=[],
+            ),
+            item.body,
+        )
     evidence = {"source": "EMAIL_BODY", "exact_quote": "Reference: 40HC"}
     prediction = Actual.model_validate(
         {
@@ -116,6 +127,7 @@ def test_all_quote_coverage_includes_wrong_and_unannotated_values() -> None:
         }
     )
     report = score([item], {item.gold.email: prediction})
+    assert report["routing_correct"] == (gold_route == "RFQ")
     assert report["correct_values_with_located_quote"] == 0
     assert report["quotes_returned"] == report["quotes_located"] == 2
 
