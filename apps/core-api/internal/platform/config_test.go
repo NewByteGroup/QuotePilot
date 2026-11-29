@@ -86,6 +86,24 @@ func TestLoadConfigAppEnv(t *testing.T) {
 	}
 }
 
+func TestLoadConfigDevReferenceDataGate(t *testing.T) {
+	for _, env := range []string{"production", "local", "test"} {
+		_, err := platform.LoadConfig(envOf(envWith(map[string]string{
+			"APP_ENV":                      env,
+			"AI_ENGINE_DEV_REFERENCE_DATA": "true",
+		})))
+		require.Error(t, err, "APP_ENV=%q must refuse the synthetic reference flag", env)
+		assert.Contains(t, err.Error(), "AI_ENGINE_DEV_REFERENCE_DATA")
+	}
+
+	cfg, err := platform.LoadConfig(envOf(envWith(map[string]string{
+		"APP_ENV":                      "demo",
+		"AI_ENGINE_DEV_REFERENCE_DATA": "true",
+	})))
+	require.NoError(t, err)
+	assert.True(t, cfg.AIEngineDevReferenceData)
+}
+
 // TestLoadConfigErrors pins the failure contract: the error names the
 // offending variable but never a secret value.
 func TestLoadConfigErrors(t *testing.T) {

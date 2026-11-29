@@ -156,3 +156,14 @@ only after the approved file is staged and readable by the runtime. Do not put
 personal data or test fixtures in that file. Validate the shape with this
 preflight, then test extraction with synthetic HTTP payloads before exercising
 the worker path. This runbook does not authorize or include deployment commands.
+
+## Demo-only synthetic reference smoke lane
+
+For approved demo smoke testing only, both runtimes must independently use
+exactly `APP_ENV=demo` and `AI_ENGINE_DEV_REFERENCE_DATA=true`; the Python
+runtime must leave `AI_ENGINE_REFERENCE_DATA_PATH` unset. This selects the fixed
+in-code `dev-synthetic-v1` snapshot containing LOCODEs `NLRTM`, `BRSSZ` and
+`DEHAM`, plus NCM `87089990`. It does not load a file, simulate LLM behavior, or
+simulate pricing, and it must never be enabled for real tenants. The core
+validator still accepts the official `2026-11-10` version while the flag is on;
+the AI Engine loads only the built-in snapshot in that mode.

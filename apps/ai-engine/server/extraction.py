@@ -99,14 +99,21 @@ class ExtractRequest(BaseModel):
 
 # RFC-004 sections 4 and 7: trusted pinned reference data supplies provenance for
 # deterministic support filtering; untrusted model output never does.
-class ReferenceData(BaseModel):
+class _ReferenceCodes(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    version: Literal["2026-11-10"]
     locodes: frozenset[Annotated[str, Field(pattern=r"^[A-Z]{2}[A-Z0-9]{3}$")]] = Field(
         min_length=1
     )
     ncm: frozenset[Annotated[str, Field(pattern=r"^[0-9]{8}$")]] = Field(min_length=1)
+
+
+class ReferenceData(_ReferenceCodes):
+    version: Literal["2026-11-10"]
+
+
+class DevReferenceData(_ReferenceCodes):
+    version: Literal["dev-synthetic-v1"] = "dev-synthetic-v1"
 
 
 class Evidence(BaseModel):
@@ -149,7 +156,7 @@ class RFQExtraction:
     def __init__(
         self,
         client: OpenRouterClient,
-        refs: ReferenceData,
+        refs: ReferenceData | DevReferenceData,
         *,
         extractor_model: str = EXTRACTION_MODEL,
         auditor_model: str = AUDITOR_MODEL,
@@ -181,7 +188,7 @@ class RFQExtraction:
 
 
 def _reference_supported(
-    candidates: tuple[CandidateField, ...], refs: ReferenceData
+    candidates: tuple[CandidateField, ...], refs: ReferenceData | DevReferenceData
 ) -> tuple[CandidateField, ...]:
     return tuple(
         field

@@ -76,7 +76,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	riverClient, err := startJobs(ctx, db, store, mailer, newReceiver(&cfg), newSender(&cfg), newStorage(), newOutboundFrom(&cfg), newAIEngine(&cfg), newRateFetcher(&cfg))
+	riverClient, err := startJobs(ctx, db, store, mailer, newReceiver(&cfg), newSender(&cfg), newStorage(), newOutboundFrom(&cfg), newAIEngine(&cfg), newRateFetcher(&cfg), cfg.AIEngineDevReferenceData)
 	if err != nil {
 		return err
 	}
@@ -468,7 +468,7 @@ func notFoundJSON(w http.ResponseWriter, _ *http.Request) {
 // per-job path leaves dead (migration 0014), and rfq_ingest, stage S1 of
 // the quote pipeline (spec section 4). The reindexer is disabled (its
 // fast schedule was a spike affordance; production never owns it).
-func startJobs(ctx context.Context, db *tenantdb.DB, store *platform.Store, mailer platform.MailSender, recv resend.Receiver, sender resend.Sender, storage platform.ObjectStorage, outboundFrom string, engine aiengine.Client, fetcher carrier.Fetcher) (*river.Client[pgx.Tx], error) {
+func startJobs(ctx context.Context, db *tenantdb.DB, store *platform.Store, mailer platform.MailSender, recv resend.Receiver, sender resend.Sender, storage platform.ObjectStorage, outboundFrom string, engine aiengine.Client, fetcher carrier.Fetcher, allowDevReferences bool) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, jobs.NewEchoTenantWorker(db))
 	river.AddWorker(workers, jobs.NewAuthMailWorker(store, mailer, time.Now))
@@ -476,6 +476,7 @@ func startJobs(ctx context.Context, db *tenantdb.DB, store *platform.Store, mail
 	ingest := jobs.NewRfqIngestWorker(db, recv, storage)
 	river.AddWorker(workers, ingest)
 	extract := jobs.NewRfqExtractWorker(db, engine, storage)
+	extract.AllowDevReferences = allowDevReferences
 	river.AddWorker(workers, extract)
 	rates := jobs.NewRfqRatesWorker(db, fetcher, time.Now)
 	river.AddWorker(workers, rates)

@@ -23,6 +23,9 @@ const contractVersion = "1.0.0"
 // is updated to its version (RFC-004 section 4).
 const referenceDatasetVersion = "2026-11-10"
 
+// devReferenceDatasetVersion is the fixed demo-only synthetic smoke dataset.
+const devReferenceDatasetVersion = "dev-synthetic-v1"
+
 // probSumEpsilon is how far classification probabilities may drift from 1
 // before being rejected (calibrated softmax output, fp tolerance).
 const probSumEpsilon = 0.02
@@ -100,12 +103,12 @@ type fieldEnvelope struct {
 
 // ValidateExtraction decodes and checks one ExtractionResult blob. A nil
 // error means the payload is safe to persist verbatim.
-func ValidateExtraction(raw json.RawMessage) (*ExtractionReport, error) {
+func ValidateExtraction(raw json.RawMessage, allowDevReferences bool) (*ExtractionReport, error) {
 	var doc extractionDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("decode extraction: %w", err)
 	}
-	if err := checkRequired(&doc); err != nil {
+	if err := checkRequired(&doc, allowDevReferences); err != nil {
 		return nil, err
 	}
 	if err := checkClassification(doc.Classification); err != nil {
@@ -120,7 +123,7 @@ func ValidateExtraction(raw json.RawMessage) (*ExtractionReport, error) {
 }
 
 // checkRequired verifies identity keys: version pins and model info.
-func checkRequired(doc *extractionDoc) error {
+func checkRequired(doc *extractionDoc, allowDevReferences bool) error {
 	if !semverPattern.MatchString(doc.ContractVersion) {
 		return fmt.Errorf("contract_version %q is not semver", doc.ContractVersion)
 	}
@@ -130,7 +133,7 @@ func checkRequired(doc *extractionDoc) error {
 	if doc.DatasetVersion == "" {
 		return fmt.Errorf("reference_dataset_version is required")
 	}
-	if doc.DatasetVersion != referenceDatasetVersion {
+	if doc.DatasetVersion != referenceDatasetVersion && !(allowDevReferences && doc.DatasetVersion == devReferenceDatasetVersion) {
 		return fmt.Errorf("reference_dataset_version %q does not match core's %q", doc.DatasetVersion, referenceDatasetVersion)
 	}
 	if doc.ModelInfo == nil || doc.ModelInfo.ExtractorModel == "" || doc.ModelInfo.AuditorModel == "" {
