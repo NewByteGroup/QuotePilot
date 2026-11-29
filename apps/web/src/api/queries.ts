@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { coreClient, type Schemas } from './client'
+import { HYBRID_MOCK_ENABLED } from '@/lib/mock-flag'
+
+import { coreClient, type CoreSchemas, type Schemas } from './client'
 
 export type InboxFilters = {
-  status?: Schemas['QuoteStatus']
+  status?: CoreSchemas['InboxQuoteStatus']
   q?: string
 }
 
@@ -36,6 +38,7 @@ export function useSwitchOrganization(options: { onSwitched?: () => void } = {})
         await coreClient.POST('/v1/session/organization', { body }),
       ),
     onSuccess: async (session) => {
+      await queryClient.cancelQueries({ queryKey: ['session'], exact: true })
       queryClient.setQueryData(['session'], session)
       // Everything else is scoped to the organization: drop it and refetch for the new one.
       await queryClient.resetQueries({
@@ -56,58 +59,92 @@ export function useUpdateUserPreferences() {
 }
 
 export function useInboxQuotes(filters: InboxFilters = {}) {
+  const organizationId = useSession().data?.organization.id
   return useQuery({
-    queryKey: ['inbox-quotes', filters],
+    queryKey: ['inbox-quotes', organizationId, filters],
     queryFn: async () =>
       unwrap(
         'GET /v1/inbox/quotes',
         await coreClient.GET('/v1/inbox/quotes', {
-          params: { query: { status: filters.status, q: filters.q || undefined } },
+          params: {
+            header: { 'X-Organization-Id': organizationId },
+            query: { status: filters.status, q: filters.q || undefined },
+          },
         }),
       ),
+    enabled: Boolean(organizationId),
   })
 }
 
 export function useQuoteDetail(quoteId: string) {
+  const organizationId = useSession().data?.organization.id
   return useQuery({
-    queryKey: ['quote-detail', quoteId],
+    queryKey: ['quote-detail', organizationId, quoteId],
     queryFn: async () =>
       unwrap(
         `GET /v1/quotes/${quoteId}`,
-        await coreClient.GET('/v1/quotes/{quoteId}', { params: { path: { quoteId } } }),
+        await coreClient.GET('/v1/quotes/{quoteId}', {
+          params: {
+            header: { 'X-Organization-Id': organizationId },
+            path: { quoteId },
+          },
+        }),
       ),
+    enabled: Boolean(organizationId && quoteId),
   })
 }
 
+function useDemoCompanyContext() {
+  const organizationId = useSession().data?.organization.id
+  return {
+    organizationId,
+    ready: !HYBRID_MOCK_ENABLED || Boolean(organizationId),
+    headers:
+      HYBRID_MOCK_ENABLED && organizationId ? { 'X-Organization-Id': organizationId } : undefined,
+  }
+}
+
 export function useNetRateTables() {
+  const { organizationId, ready, headers } = useDemoCompanyContext()
   return useQuery({
-    queryKey: ['net-rate-tables'],
+    queryKey: ['net-rate-tables', organizationId],
     queryFn: async () =>
-      unwrap('GET /v1/rates/net-rate-tables', await coreClient.GET('/v1/rates/net-rate-tables')),
+      unwrap(
+        'GET /v1/rates/net-rate-tables',
+        await coreClient.GET('/v1/rates/net-rate-tables', { headers }),
+      ),
+    enabled: ready,
   })
 }
 
 export function usePricingRules() {
+  const { organizationId, ready, headers } = useDemoCompanyContext()
   return useQuery({
-    queryKey: PRICING_RULES_KEY,
-    queryFn: async () => unwrap('GET /v1/pricing-rules', await coreClient.GET('/v1/pricing-rules')),
+    queryKey: [...PRICING_RULES_KEY, organizationId],
+    queryFn: async () =>
+      unwrap('GET /v1/pricing-rules', await coreClient.GET('/v1/pricing-rules', { headers })),
+    enabled: ready,
   })
 }
 
 export function useAddRouteMargins() {
   const queryClient = useQueryClient()
+  const { organizationId, headers } = useDemoCompanyContext()
   return useMutation({
     mutationFn: async (routes: Schemas['NewRouteMargin'][]) =>
       unwrap(
         'POST /v1/pricing-rules/route-margins',
-        await coreClient.POST('/v1/pricing-rules/route-margins', { body: { routes } }),
+        await coreClient.POST('/v1/pricing-rules/route-margins', { body: { routes }, headers }),
       ),
-    onSuccess: (rules) => queryClient.setQueryData(PRICING_RULES_KEY, rules),
+    onMutate: () => ({ organizationId }),
+    onSuccess: (rules, _variables, scope) =>
+      queryClient.setQueryData([...PRICING_RULES_KEY, scope?.organizationId], rules),
   })
 }
 
 export function useUpdatePricingAutomation() {
   const queryClient = useQueryClient()
+  const { organizationId, headers } = useDemoCompanyContext()
   return useMutation({
     mutationFn: async ({ key, enabled }: { key: string; enabled: boolean }) =>
       unwrap(
@@ -115,28 +152,36 @@ export function useUpdatePricingAutomation() {
         await coreClient.PATCH('/v1/pricing-rules/automations/{automationKey}', {
           params: { path: { automationKey: key } },
           body: { enabled },
+          headers,
         }),
       ),
-    onSuccess: (automation) =>
-      queryClient.setQueryData<Schemas['PricingRules']>(PRICING_RULES_KEY, (rules) =>
-        rules
-          ? {
-              ...rules,
-              automations: rules.automations.map((item) =>
-                item.key === automation.key ? automation : item,
-              ),
-            }
-          : rules,
+    onMutate: () => ({ organizationId }),
+    onSuccess: (automation, _variables, scope) =>
+      queryClient.setQueryData<Schemas['PricingRules']>(
+        [...PRICING_RULES_KEY, scope?.organizationId],
+        (rules) =>
+          rules
+            ? {
+                ...rules,
+                automations: rules.automations.map((item) =>
+                  item.key === automation.key ? automation : item,
+                ),
+              }
+            : rules,
       ),
   })
 }
 
 export function useCompanyIdentity(enabled = true) {
+  const { organizationId, ready, headers } = useDemoCompanyContext()
   return useQuery({
-    queryKey: COMPANY_IDENTITY_KEY,
+    queryKey: [...COMPANY_IDENTITY_KEY, organizationId],
     queryFn: async () =>
-      unwrap('GET /v1/organization/identity', await coreClient.GET('/v1/organization/identity')),
-    enabled,
+      unwrap(
+        'GET /v1/organization/identity',
+        await coreClient.GET('/v1/organization/identity', { headers }),
+      ),
+    enabled: enabled && ready,
   })
 }
 
@@ -190,18 +235,22 @@ export function useOpsHealingSessions() {
 
 export function useUpdateCompanyIdentity() {
   const queryClient = useQueryClient()
+  const { organizationId, headers } = useDemoCompanyContext()
   return useMutation({
     mutationFn: async (patch: Schemas['UpdateCompanyIdentityRequest']) =>
       unwrap(
         'PATCH /v1/organization/identity',
-        await coreClient.PATCH('/v1/organization/identity', { body: patch }),
+        await coreClient.PATCH('/v1/organization/identity', { body: patch, headers }),
       ),
-    onSuccess: (identity) => queryClient.setQueryData(COMPANY_IDENTITY_KEY, identity),
+    onMutate: () => ({ organizationId }),
+    onSuccess: (identity, _variables, scope) =>
+      queryClient.setQueryData([...COMPANY_IDENTITY_KEY, scope?.organizationId], identity),
   })
 }
 
 export function useUploadLetterheadLogo() {
   const queryClient = useQueryClient()
+  const { organizationId, headers } = useDemoCompanyContext()
   return useMutation({
     mutationFn: async (file: File) =>
       unwrap(
@@ -214,20 +263,26 @@ export function useUploadLetterheadLogo() {
             form.append('file', body.file)
             return form
           },
+          headers,
         }),
       ),
-    onSuccess: (identity) => queryClient.setQueryData(COMPANY_IDENTITY_KEY, identity),
+    onMutate: () => ({ organizationId }),
+    onSuccess: (identity, _variables, scope) =>
+      queryClient.setQueryData([...COMPANY_IDENTITY_KEY, scope?.organizationId], identity),
   })
 }
 
 export function useRemoveLetterheadLogo() {
   const queryClient = useQueryClient()
+  const { organizationId, headers } = useDemoCompanyContext()
   return useMutation({
     mutationFn: async () =>
       unwrap(
         'DELETE /v1/organization/identity/letterhead-logo',
-        await coreClient.DELETE('/v1/organization/identity/letterhead-logo'),
+        await coreClient.DELETE('/v1/organization/identity/letterhead-logo', { headers }),
       ),
-    onSuccess: (identity) => queryClient.setQueryData(COMPANY_IDENTITY_KEY, identity),
+    onMutate: () => ({ organizationId }),
+    onSuccess: (identity, _variables, scope) =>
+      queryClient.setQueryData([...COMPANY_IDENTITY_KEY, scope?.organizationId], identity),
   })
 }

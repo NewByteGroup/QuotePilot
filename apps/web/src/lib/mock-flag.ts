@@ -10,3 +10,7 @@ export const MOCK_ENABLED: boolean =
 // mocked; the settings mock is not mounted in live mode.
 export const CORE_MOCK_ENABLED: boolean =
   MOCK_ENABLED && import.meta.env.VITE_CORE_API_MOCK !== 'false'
+
+// True only for the live-core hybrid: the global mock is active, but core-owned routes
+// already bypass it. Private demo data still needs an explicit organization scope.
+export const HYBRID_MOCK_ENABLED = MOCK_ENABLED && !CORE_MOCK_ENABLED

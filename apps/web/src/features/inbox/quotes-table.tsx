@@ -1,7 +1,7 @@
 import { Mail } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 
-import type { Schemas } from '@/api/client'
+import type { CoreSchemas } from '@/api/client'
 import { Badge } from '@/components/ui/badge'
 import {
   Table,
@@ -50,7 +50,7 @@ function Confidence({ percent }: { percent: number | null }) {
 }
 
 type QuotesTableProps = {
-  quotes: Schemas['InboxQuote'][]
+  quotes: CoreSchemas['InboxQuote'][]
   totalCount: number
   now: Date
 }
@@ -99,12 +99,16 @@ export function QuotesTable({ quotes, totalCount, now }: QuotesTableProps) {
                 </div>
               </TableCell>
               <TableCell>
-                {quote.route.origin} → {quote.route.destination}
+                {quote.route ? `${quote.route.origin} → ${quote.route.destination}` : <Dash />}
               </TableCell>
               <TableCell>
-                <Badge variant="secondary" className="rounded-sm font-normal">
-                  {equipmentLabel(quote.equipment)}
-                </Badge>
+                {quote.equipment ? (
+                  <Badge variant="secondary" className="rounded-sm font-normal">
+                    {equipmentLabel(quote.equipment)}
+                  </Badge>
+                ) : (
+                  <Dash />
+                )}
               </TableCell>
               <TableCell>
                 <StatusBadge status={quote.status} />
