@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
+import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from time import perf_counter
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -24,6 +27,7 @@ from connectors.openrouter import (
     OpenRouterClient,
     OpenRouterError,
     OpenRouterSchemaError,
+    OpenRouterTransportError,
 )
 from connectors.openrouter.inbox_classifier import (
     JEV_MODEL,
@@ -34,6 +38,9 @@ from connectors.openrouter.inbox_classifier import (
 
 _MAX_REQUEST_BYTES = 128 * 1024
 _ANSWER_TIMEOUT_SECONDS = 45
+_FALLBACK_MODEL = "perplexity/pplx-decider-flash-v1.2"
+_PRIMARY_TIMEOUT_SECONDS = 25
+_LOG = logging.getLogger("uvicorn.error")
 _SERVICE_HEADER = "X-Internal-Service-Key"
 
 
@@ -70,12 +77,37 @@ def _get_classifier(request: Request) -> InboxClassifier:
     return active
 
 
+def _get_fallback(request: Request) -> InboxClassifier | None:
+    fallback: InboxClassifier | None = request.app.state.fallback_classifier
+    return fallback
+
+
+async def _classify_with_fallback(
+    primary: InboxClassifier,
+    fallback: InboxClassifier | None,
+    email: ClassifyRequest,
+) -> Classification:
+    if fallback is None:
+        return await primary.classify(email)
+    try:
+        async with asyncio.timeout(_PRIMARY_TIMEOUT_SECONDS):
+            return await primary.classify(email)
+    except (TimeoutError, OpenRouterTransportError):
+        pass
+    except OpenRouterApiError as exc:
+        if exc.status not in (408, 425, 429) and not 500 <= exc.status <= 599:
+            raise
+    return await fallback.classify(email)
+
+
 async def _call_classifier(
-    classifier: InboxClassifier, email: ClassifyRequest
+    classifier: InboxClassifier,
+    email: ClassifyRequest,
+    fallback: InboxClassifier | None,
 ) -> Classification | JSONResponse:
     try:
         async with asyncio.timeout(_ANSWER_TIMEOUT_SECONDS):
-            return await classifier.classify(email)
+            return await _classify_with_fallback(classifier, fallback, email)
     except TimeoutError:
         return _error(504, "classification_timeout")
     except OpenRouterSchemaError:
@@ -86,6 +118,21 @@ async def _call_classifier(
         return _error(503, "classification_unavailable")
     except OpenRouterError:
         return _error(503, "classification_unavailable")
+
+
+def _log_classify(
+    email: ClassifyRequest,
+    result: Classification | JSONResponse,
+    started: float,
+) -> None:
+    status = result.status_code if isinstance(result, JSONResponse) else 200
+    payload = {
+        "correlation_id": str(email.correlation_id),
+        "route": "/v1/classify",
+        "status": status,
+        "latency_ms": round((perf_counter() - started) * 1000, 2),
+    }
+    _LOG.info("%s", json.dumps(payload))
 
 
 def _check_token(service_token: str, name: str) -> bytes:
@@ -99,6 +146,7 @@ def create_app(
     *,
     previous_service_token: str | None = None,
     classifier: InboxClassifier | None = None,
+    fallback_classifier: InboxClassifier | None = None,
 ) -> FastAPI:
     """Build the private classify host.
 
@@ -114,6 +162,7 @@ def create_app(
         )
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=_lifespan)
     app.state.classifier = classifier
+    app.state.fallback_classifier = fallback_classifier
     _mount_classify(app, expected)
     return app
 
@@ -123,18 +172,28 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     if app.state.classifier is not None:
         yield
         return
-    model = os.getenv("AI_UC1_CLASSIFY_PRIMARY_MODEL", JEV_MODEL)
+    model = os.getenv("AI_UC1_CLASSIFY_PRIMARY_MODEL", JEV_MODEL).strip()
+    fallback_model = os.getenv(
+        "AI_UC1_CLASSIFY_FALLBACK_MODEL", _FALLBACK_MODEL
+    ).strip()
     async with OpenRouterClient.from_env() as client:
         app.state.classifier = InboxClassifier(client, model=model)
+        app.state.fallback_classifier = (
+            InboxClassifier(client, model=fallback_model)
+            if fallback_model and fallback_model != model
+            else None
+        )
         try:
             yield
         finally:
             app.state.classifier = None
+            app.state.fallback_classifier = None
 
 
 def _mount_classify(app: FastAPI, expected: tuple[bytes, ...]) -> None:
     @app.post("/v1/classify", response_model=Classification)
     async def classify(request: Request) -> Classification | JSONResponse:
+        started = perf_counter()
         if not _authorized(request, expected):
             return _error(401, "unauthorized")
         try:
@@ -143,7 +202,10 @@ def _mount_classify(app: FastAPI, expected: tuple[bytes, ...]) -> None:
             return _error(413, "request_too_large")
         except (ValueError, ClientDisconnect):
             return _error(422, "invalid_classify_request")
-        return await _call_classifier(_get_classifier(request), email)
+        fallback = _get_fallback(request)
+        result = await _call_classifier(_get_classifier(request), email, fallback)
+        _log_classify(email, result, started)
+        return result
 
 
 def build_app() -> FastAPI:

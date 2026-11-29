@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 from collections.abc import AsyncIterator
 from types import TracebackType
 from typing import Any, ClassVar, Self
+from uuid import UUID
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
 from connectors.openrouter import OpenRouterClient
-from connectors.openrouter.inbox_classifier import InboxClassifier
+from connectors.openrouter.inbox_classifier import JEV_MODEL, InboxClassifier
 from server.app import _ANSWER_TIMEOUT_SECONDS, build_app, create_app
 from tests.helpers import FakeOpenRouterTransport, fixture_text
 
@@ -53,12 +56,19 @@ async def post_with_provider(
     json_body: object | None = None,
     headers: dict[str, str] | list[tuple[str, str]] | None = None,
     previous_token: str | None = None,
+    fallback_model: str | None = None,
 ) -> httpx.Response:
     async with OpenRouterClient("test-key", transport=provider) as client:
+        fallback = (
+            InboxClassifier(client, model=fallback_model)
+            if fallback_model is not None
+            else None
+        )
         app = create_app(
             SERVICE_TOKEN,
             previous_service_token=previous_token,
             classifier=InboxClassifier(client),
+            fallback_classifier=fallback,
         )
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -77,9 +87,17 @@ def post_json(
     payload: object | None = None,
     *,
     headers: dict[str, str] | list[tuple[str, str]] | None = None,
+    fallback_model: str | None = None,
 ) -> httpx.Response:
     body = request_payload() if payload is None else payload
-    return asyncio.run(post_with_provider(provider, json_body=body, headers=headers))
+    return asyncio.run(
+        post_with_provider(
+            provider,
+            json_body=body,
+            headers=headers,
+            fallback_model=fallback_model,
+        )
+    )
 
 
 def post_content(
@@ -204,6 +222,55 @@ def test_malformed_provider_success_shape_is_bad_gateway() -> None:
     assert len(provider.decisions_requests) == 1
 
 
+class FailPrimaryDecisionTransport(FakeOpenRouterTransport):
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.decisions_status = 503 if not self.decisions_requests else 200
+        return await super().handle_async_request(request)
+
+
+def test_retryable_primary_failure_uses_one_fallback_call() -> None:
+    provider = FailPrimaryDecisionTransport(
+        decisions_body=fixture_text("openrouter", "new", "inbox_decisions_200.json")
+    )
+
+    response = post_json(provider, fallback_model="test/fallback-model")
+
+    assert response.status_code == 200
+    models = [
+        json.loads(request.content)["model"] for request in provider.decisions_requests
+    ]
+    assert models == [JEV_MODEL, "test/fallback-model"]
+
+
+def test_nonretryable_primary_auth_failure_does_not_use_fallback() -> None:
+    provider = good_transport(decisions_status=401)
+
+    response = post_json(provider, fallback_model="test/fallback-model")
+
+    assert_error(response, 503, "classification_unavailable")
+    assert len(provider.decisions_requests) == 1
+
+
+def test_valid_request_emits_correlated_key_only_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    provider = good_transport()
+
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        response = post_json(provider)
+
+    assert response.status_code == 200
+    message = caplog.records[-1].getMessage()
+    payload = json.loads(message)
+    assert set(payload) == {"correlation_id", "route", "status", "latency_ms"}
+    assert UUID(payload["correlation_id"])
+    assert payload["route"] == "/v1/classify"
+    assert payload["status"] == 200
+    assert payload["latency_ms"] >= 0
+    assert SECRET_BODY not in message
+    assert SERVICE_TOKEN not in message
+
+
 class SlowDecisionTransport(FakeOpenRouterTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         await asyncio.sleep(0)
@@ -264,6 +331,9 @@ class FakeLifespanOpenRouterClient:
 async def exercise_lifespan(app: FastAPI) -> None:
     async with app.router.lifespan_context(app):
         assert isinstance(app.state.classifier, InboxClassifier)
+        assert isinstance(app.state.fallback_classifier, InboxClassifier)
+    assert app.state.classifier is None
+    assert app.state.fallback_classifier is None
 
 
 def test_lifespan_constructs_and_closes_provider_client(
@@ -273,6 +343,8 @@ def test_lifespan_constructs_and_closes_provider_client(
     monkeypatch.setattr(
         OpenRouterClient, "from_env", staticmethod(FakeLifespanOpenRouterClient)
     )
+    monkeypatch.setenv("AI_UC1_CLASSIFY_PRIMARY_MODEL", JEV_MODEL)
+    monkeypatch.delenv("AI_UC1_CLASSIFY_FALLBACK_MODEL", raising=False)
     app = create_app(SERVICE_TOKEN)
 
     asyncio.run(exercise_lifespan(app))
