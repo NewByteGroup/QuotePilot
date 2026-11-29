@@ -143,7 +143,9 @@ def _parse_candidates(
     reply: ChatCompletionResponse, body: str
 ) -> tuple[CandidateField, ...]:
     if len(reply.choices) != 1:
-        raise OpenRouterSchemaError("expected one extraction choice")
+        raise OpenRouterSchemaError(
+            f"received {len(reply.choices)} extraction choices; expected exactly one"
+        )
     choice = reply.choices[0]
     if choice.finish_reason not in (None, "stop"):
         raise OpenRouterSchemaError("expected a completed extraction choice")
@@ -163,7 +165,9 @@ def _checked_candidates(
     seen: set[FieldName] = set()
     for field in fields:
         if field.name in seen:
-            raise OpenRouterSchemaError("expected unique RFQ candidate fields")
+            raise OpenRouterSchemaError(
+                f"duplicate RFQ candidate field {field.name}; expected unique fields"
+            )
         seen.add(field.name)
         _check_candidate(field, body)
     return tuple(fields)

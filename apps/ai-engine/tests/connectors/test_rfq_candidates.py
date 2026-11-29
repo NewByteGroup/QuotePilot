@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
@@ -12,6 +12,7 @@ from connectors.openrouter import OpenRouterClient, OpenRouterSchemaError
 from connectors.openrouter.rfq_candidates import (
     EXTRACTION_MODEL,
     CandidateField,
+    FieldName,
     RFQCandidateExtractor,
 )
 from tests.helpers import FakeOpenRouterTransport, fixture_text
@@ -95,6 +96,7 @@ def assert_structured_request(payload: dict[str, Any]) -> None:
     assert response_format["type"] == "json_schema"
     assert response_format["json_schema"]["name"] == "rfq_candidates"
     assert response_format["json_schema"]["strict"] is True
+    assert_candidate_schema(response_format["json_schema"]["schema"])
     system, user = payload["messages"]
     assert system["role"] == "system"
     assert user["role"] == "user"
@@ -102,6 +104,22 @@ def assert_structured_request(payload: dict[str, Any]) -> None:
     user_json = json.loads(user["content"])
     assert user_json == {"subject": SUBJECT, "body_text": BODY}
     assert json.dumps(payload, ensure_ascii=False).count(INJECTION) == 1
+
+
+def assert_candidate_schema(schema: dict[str, Any]) -> None:
+    assert schema["additionalProperties"] is False
+    assert schema["required"] == ["fields"]
+    fields = schema["properties"]["fields"]
+    assert fields["type"] == "array"
+    assert fields["maxItems"] == 18
+    reference = fields["items"]["$ref"].removeprefix("#/$defs/")
+    candidate = schema["$defs"][reference]
+    assert candidate["additionalProperties"] is False
+    assert set(candidate["required"]) == {"name", "value", "exact_quote"}
+    properties = candidate["properties"]
+    name = properties["name"]["$ref"].removeprefix("#/$defs/")
+    assert set(schema["$defs"][name]["enum"]) == set(get_args(FieldName.__value__))
+    assert properties["value"]["type"] == properties["exact_quote"]["type"] == "string"
 
 
 def test_caller_can_configure_the_extraction_model() -> None:
@@ -197,6 +215,15 @@ def test_invalid_completion_envelope_raises_schema_error(case: str) -> None:
 
     with pytest.raises(OpenRouterSchemaError):
         extract_with_transport(transport)
+
+
+def test_schema_errors_identify_safe_choice_count_and_duplicate_field() -> None:
+    with pytest.raises(OpenRouterSchemaError, match="received 2 extraction choices"):
+        extract_with_transport(transport_for_envelope_case("two_choices"))
+    with pytest.raises(
+        OpenRouterSchemaError, match="duplicate RFQ candidate field modal"
+    ):
+        extract_with_transport(invalid_transport("duplicate_keys"))
 
 
 def test_oversized_utf8_body_is_rejected_before_provider_call() -> None:
