@@ -20,7 +20,10 @@ def request_log_config() -> dict[str, Any]:
 
     Example:
         >>> uvicorn.run(
-        ...     "server.app:build_app", factory=True, log_config=request_log_config()
+        ...     "server.app:build_app",
+        ...     factory=True,
+        ...     access_log=False,
+        ...     log_config=request_log_config(),
         ... )
     """
     config = deepcopy(LOGGING_CONFIG)
