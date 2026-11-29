@@ -1,8 +1,8 @@
-"""Loopback module runner for the private ai-engine HTTP host.
+"""Module runner for the private ai-engine HTTP host.
 
 Example:
-    ``python -m server`` starts the factory app on 127.0.0.1 using ``PORT`` or
-    8000, with request logs emitted as bare JSON messages.
+    ``python -m server`` starts the factory app on optional ``HOST`` or loopback
+    127.0.0.1 using ``PORT`` or 8000, with request logs emitted as bare JSON.
 """
 
 from __future__ import annotations
@@ -45,11 +45,15 @@ def _local_port() -> int:
     return int(os.getenv("PORT", "").strip() or "8000")
 
 
+def _listen_host() -> str:
+    return os.getenv("HOST", "").strip() or "127.0.0.1"
+
+
 if __name__ == "__main__":
     uvicorn.run(
         "server.app:build_app",
         factory=True,
-        host="127.0.0.1",
+        host=_listen_host(),
         port=_local_port(),
         access_log=False,
         log_config=request_log_config(),
