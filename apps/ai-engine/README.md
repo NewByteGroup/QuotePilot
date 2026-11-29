@@ -81,8 +81,10 @@ or other secrets into the image:
 docker run --rm -p 127.0.0.1:8000:8000 -e AI_ENGINE_SERVICE_TOKEN -e OPENROUTER_API_KEY quotepilot-ai-engine:local
 ```
 
-This image is for local validation only, is not a Railway or cloud deployment,
-and must not publish the port publicly. It currently supports classify only.
+The local command publishes only to loopback. The existing GitHub Actions
+workflow publishes the image to GHCR on updates to develop or main once the
+Dockerfile lands; it does not redeploy ai-engine on Railway. The image currently
+supports classify only.
 
 Core configuration uses `AI_ENGINE_URL` and `AI_ENGINE_SERVICE_TOKEN`. This
 host currently supports classify only; no real traffic or live provider tests
