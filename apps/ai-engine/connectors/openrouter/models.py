@@ -114,7 +114,7 @@ class NoulAnswer(OpenRouterModel):
     """
 
     type: Literal["noul"]
-    noul: float
+    noul: StrictFloat
     probabilities: dict[str, float] | None = None
     confidence: float | None = None
 

@@ -62,6 +62,25 @@ uv sync --locked --extra dev
 uv run --no-sync uvicorn server.app:build_app --factory --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
-Core configuration uses `AI_ENGINE_URL` and `AI_ENGINE_SERVICE_TOKEN`. This
-host currently supports classify only; no real traffic or live provider tests
-are part of this endpoint's test suite.
+Core configuration uses `AI_ENGINE_URL` and `AI_ENGINE_SERVICE_TOKEN`. The
+test suite uses mocked providers, with no real traffic or live calls.
+
+## Local extraction wiring
+
+`POST /v1/extract` is strict text-only FCL extraction wiring for local validation.
+It intentionally returns `503 extraction_reference_data_unavailable` unless a
+locally provisioned versioned reference file is configured through
+`AI_ENGINE_REFERENCE_DATA_PATH`. Do not expose this operation through a deployed
+worker yet.
+
+The trusted external JSON file must exactly use the pinned shape:
+
+```json
+{"version":"2026-11-10","locodes":["NLRTM"],"ncm":["12345678"]}
+```
+
+The pinned arrays above illustrate shape only; no fake production dataset is
+shipped under this version pin. This slice rejects nonempty parsed attachments,
+requires the upstream classification label to be `RFQ`,
+echoes the supplied classification, and never invents confidence or reference
+provenance when no audited candidates survive validation.
