@@ -103,6 +103,12 @@ class RFQCandidateExtractor:
         Example:
             >>> candidates = await extractor.extract(subject=subject, body_text=body)
         """
+        return (await self.extract_with_model(subject=subject, body_text=body_text))[0]
+
+    async def extract_with_model(
+        self, *, subject: str, body_text: str
+    ) -> tuple[tuple[CandidateField, ...], str]:
+        """Extract candidates and the actual provider model identifier."""
         size = len(body_text.encode("utf-8"))
         if size > _BODY_BYTES:
             raise ValueError(
@@ -111,7 +117,12 @@ class RFQCandidateExtractor:
         reply = await self._client.chat_completion(
             _request(self._model, subject, body_text)
         )
-        return _parse_candidates(reply, body_text)
+        model = reply.model.strip()
+        if not model:
+            raise OpenRouterSchemaError(
+                "expected a nonempty extraction model identifier"
+            )
+        return _parse_candidates(reply, body_text), model
 
 
 def _request(model: str, subject: str, body_text: str) -> ChatCompletionRequest:

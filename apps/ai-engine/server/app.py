@@ -17,10 +17,13 @@ import os
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from time import perf_counter
+from uuid import UUID
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 from starlette.requests import ClientDisconnect
 
 from connectors.openrouter import (
@@ -36,6 +39,14 @@ from connectors.openrouter.inbox_classifier import (
     ClassifyRequest,
     InboxClassifier,
 )
+from connectors.openrouter.rfq_candidates import EXTRACTION_MODEL
+from server.extraction import (
+    AUDITOR_MODEL,
+    ExtractionResult,
+    ExtractRequest,
+    ReferenceData,
+    RFQExtraction,
+)
 
 _MAX_REQUEST_BYTES = 128 * 1024
 _ANSWER_TIMEOUT_SECONDS = 45
@@ -49,10 +60,10 @@ class RequestTooLarge(ValueError):
     """The request exceeds the HTTP body limit."""
 
 
-async def _bounded_body(request: Request) -> bytes:
+async def _bounded_body(request: Request, limit: int = _MAX_REQUEST_BYTES) -> bytes:
     body = bytearray()
     async for chunk in request.stream():
-        if len(body) + len(chunk) > _MAX_REQUEST_BYTES:
+        if len(body) + len(chunk) > limit:
             raise RequestTooLarge
         body.extend(chunk)
     return bytes(body)
@@ -81,6 +92,11 @@ def _get_classifier(request: Request) -> InboxClassifier:
 def _get_fallback(request: Request) -> InboxClassifier | None:
     fallback: InboxClassifier | None = request.app.state.fallback_classifier
     return fallback
+
+
+def _get_extractor(request: Request) -> RFQExtraction | None:
+    extractor: RFQExtraction | None = request.app.state.extractor
+    return extractor
 
 
 async def _classify_with_fallback(
@@ -121,15 +137,34 @@ async def _call_classifier(
         return _error(503, "classification_unavailable")
 
 
-def _log_classify(
-    email: ClassifyRequest,
-    result: Classification | JSONResponse,
+async def _call_extractor(
+    extractor: RFQExtraction, email: ExtractRequest
+) -> ExtractionResult | JSONResponse:
+    try:
+        async with asyncio.timeout(_ANSWER_TIMEOUT_SECONDS):
+            return await extractor.extract(email)
+    except TimeoutError:
+        return _error(504, "extraction_timeout")
+    except OpenRouterSchemaError:
+        return _error(502, "invalid_provider_response")
+    except OpenRouterApiError as exc:
+        if exc.status == 429:
+            return _error(429, "extraction_rate_limited")
+        return _error(503, "extraction_unavailable")
+    except OpenRouterError:
+        return _error(503, "extraction_unavailable")
+
+
+def _log_request(
+    correlation_id: UUID,
+    route: str,
+    result: Classification | ExtractionResult | JSONResponse,
     started: float,
 ) -> None:
     status = result.status_code if isinstance(result, JSONResponse) else 200
     payload = {
-        "correlation_id": str(email.correlation_id),
-        "route": "/v1/classify",
+        "correlation_id": str(correlation_id),
+        "route": route,
         "status": status,
         "latency_ms": round((perf_counter() - started) * 1000, 2),
     }
@@ -158,6 +193,7 @@ def create_app(
     previous_service_token: str | None = None,
     classifier: InboxClassifier | None = None,
     fallback_classifier: InboxClassifier | None = None,
+    extractor: RFQExtraction | None = None,
 ) -> FastAPI:
     """Build the private classify host.
 
@@ -174,8 +210,43 @@ def create_app(
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=_lifespan)
     app.state.classifier = classifier
     app.state.fallback_classifier = fallback_classifier
+    app.state.extractor = extractor
     _mount_classify(app, expected)
+    _mount_extract(app, expected)
     return app
+
+
+def _extractor_from_env(client: OpenRouterClient) -> RFQExtraction | None:
+    path = os.getenv("AI_ENGINE_REFERENCE_DATA_PATH", "").strip()
+    if not path:
+        return None
+    try:
+        refs = ReferenceData.model_validate_json(Path(path).read_bytes())
+    except (OSError, ValidationError):
+        raise ValueError(
+            "invalid AI_ENGINE_REFERENCE_DATA_PATH or reference dataset"
+        ) from None
+    return RFQExtraction(
+        client,
+        refs,
+        extractor_model=os.getenv("AI_UC2_RFQ_PRIMARY_MODEL", "").strip()
+        or EXTRACTION_MODEL,
+        auditor_model=os.getenv("AI_UC4_AUDITOR_PRIMARY_MODEL", "").strip()
+        or AUDITOR_MODEL,
+    )
+
+
+def _configure_runtime(app: FastAPI, client: OpenRouterClient) -> None:
+    model = os.getenv("AI_UC1_CLASSIFY_PRIMARY_MODEL", "").strip() or JEV_MODEL
+    fallback_model = os.getenv(
+        "AI_UC1_CLASSIFY_FALLBACK_MODEL", _FALLBACK_MODEL
+    ).strip()
+    app.state.classifier = InboxClassifier(client, model=model)
+    app.state.fallback_classifier = (
+        InboxClassifier(client, model=fallback_model)
+        if fallback_model and fallback_model != model
+        else None
+    )
 
 
 @asynccontextmanager
@@ -183,22 +254,20 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     if app.state.classifier is not None:
         yield
         return
-    model = os.getenv("AI_UC1_CLASSIFY_PRIMARY_MODEL", JEV_MODEL).strip()
-    fallback_model = os.getenv(
-        "AI_UC1_CLASSIFY_FALLBACK_MODEL", _FALLBACK_MODEL
-    ).strip()
+    injected_extractor: RFQExtraction | None = app.state.extractor
     async with OpenRouterClient.from_env() as client:
-        app.state.classifier = InboxClassifier(client, model=model)
-        app.state.fallback_classifier = (
-            InboxClassifier(client, model=fallback_model)
-            if fallback_model and fallback_model != model
-            else None
-        )
         try:
+            _configure_runtime(app, client)
+            app.state.extractor = (
+                injected_extractor
+                if injected_extractor is not None
+                else _extractor_from_env(client)
+            )
             yield
         finally:
             app.state.classifier = None
             app.state.fallback_classifier = None
+            app.state.extractor = injected_extractor
 
 
 def _mount_classify(app: FastAPI, expected: tuple[bytes, ...]) -> None:
@@ -215,7 +284,33 @@ def _mount_classify(app: FastAPI, expected: tuple[bytes, ...]) -> None:
             return _error(422, "invalid_classify_request")
         fallback = _get_fallback(request)
         result = await _call_classifier(_get_classifier(request), email, fallback)
-        _log_classify(email, result, started)
+        _log_request(email.correlation_id, "/v1/classify", result, started)
+        return result
+
+
+def _mount_extract(app: FastAPI, expected: tuple[bytes, ...]) -> None:
+    @app.post(
+        "/v1/extract", response_model=ExtractionResult, response_model_exclude_none=True
+    )
+    async def extract(request: Request) -> ExtractionResult | JSONResponse:
+        started = perf_counter()
+        if not _authorized(request, expected):
+            return _error(401, "unauthorized")
+        try:
+            email = ExtractRequest.model_validate_json(
+                await _bounded_body(request, 512 * 1024)
+            )
+        except RequestTooLarge:
+            return _error(413, "request_too_large")
+        except (ValueError, ClientDisconnect):
+            return _error(422, "invalid_extract_request")
+        if email.classification.label != "RFQ" or email.parsed_markdown:
+            return _error(422, "invalid_extract_request")
+        extractor = _get_extractor(request)
+        if extractor is None:
+            return _error(503, "extraction_reference_data_unavailable")
+        result = await _call_extractor(extractor, email)
+        _log_request(email.correlation_id, "/v1/extract", result, started)
         return result
 
 
