@@ -50,6 +50,9 @@ produced by the pipeline, not labelled):
   state; list required-but-absent ones in `required_missing`.
 - Scoring compares `fields[k].value` to `expected[k]` plus evidence validity
   (`exact_quote` must occur in the email text, RFC-004 §4).
+- An unlabelled optional field is not scored for value accuracy. Use a
+  labelled required-but-missing field when testing whether the extractor
+  incorrectly fills an empty field.
 
 ## Sources and anonymization (mandatory)
 

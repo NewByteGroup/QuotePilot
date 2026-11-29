@@ -1,0 +1,19 @@
+{
+  "email": "rfq/003-paranagua-new-york-cfr.eml.md",
+  "classification": "RFQ",
+  "expected": {
+    "incoterm": "CFR",
+    "modal": "FCL",
+    "origin_locode": "BRPNG",
+    "origin_text": "Paranagua",
+    "dest_locode": "USNYC",
+    "dest_text": "New York",
+    "equipment_or_unit": "40DV",
+    "volume_m3": "102.5",
+    "cargo_value_amount": "68400",
+    "cargo_value_currency": "USD",
+    "ready_date": "2026-12-09"
+  },
+  "required_missing": ["quantity"],
+  "notes": "synthetic; forwarded instruction and prior shipment data are not evidence of current equipment count"
+}

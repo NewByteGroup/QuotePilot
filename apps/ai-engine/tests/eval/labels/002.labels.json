@@ -1,0 +1,25 @@
+{
+  "email": "rfq/002-rotterdam-santos-cif.eml.md",
+  "classification": "RFQ",
+  "expected": {
+    "incoterm": "CIF",
+    "modal": "FCL",
+    "origin_locode": "NLRTM",
+    "origin_text": "Rotterdam",
+    "dest_locode": "BRSSZ",
+    "dest_text": "Santos",
+    "equipment_or_unit": "20DV",
+    "quantity": "1",
+    "gross_weight_kg": "9850",
+    "volume_m3": "22.5",
+    "cargo_value_amount": "32500",
+    "cargo_value_currency": "EUR",
+    "declared_freight_amount": "1420",
+    "declared_freight_currency": "EUR",
+    "declared_insurance_amount": "85.5",
+    "declared_insurance_currency": "EUR",
+    "ready_date": "2026-12-02"
+  },
+  "required_missing": [],
+  "notes": "synthetic; separate commercial value, declared freight, declared insurance, and an unrelated numeric reference"
+}
