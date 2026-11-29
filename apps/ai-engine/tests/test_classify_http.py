@@ -16,7 +16,7 @@ from fastapi import FastAPI
 
 from connectors.openrouter import OpenRouterClient
 from connectors.openrouter.inbox_classifier import JEV_MODEL, InboxClassifier
-from server.__main__ import request_log_config
+from server.__main__ import _local_port, request_log_config
 from server.app import _ANSWER_TIMEOUT_SECONDS, build_app, create_app
 from tests.helpers import FakeOpenRouterTransport, fixture_text
 
@@ -345,6 +345,34 @@ def test_factory_rejects_invalid_service_token(
 
     with pytest.raises(ValueError, match="visible ASCII"):
         build_app()
+
+
+@pytest.mark.parametrize("port", [None, "", "  ", "8123"])
+def test_local_port_defaults_or_uses_explicit_value(
+    monkeypatch: pytest.MonkeyPatch, port: str | None
+) -> None:
+    if port is None:
+        monkeypatch.delenv("PORT", raising=False)
+    else:
+        monkeypatch.setenv("PORT", port)
+
+    assert _local_port() == (8123 if port == "8123" else 8000)
+
+
+def test_direct_factory_configures_one_bare_json_stdout_handler(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    logger = logging.Logger("test.ai_engine.requests")
+    monkeypatch.setattr("server.app._LOG", logger)
+    monkeypatch.setenv("AI_ENGINE_SERVICE_TOKEN", SERVICE_TOKEN)
+
+    build_app()
+    build_app()
+    logger.info("%s", '{"status":200}')
+
+    assert capsys.readouterr().out.splitlines() == ['{"status":200}']
+    assert logger.level == logging.INFO
+    assert logger.propagate is False
 
 
 class FakeLifespanOpenRouterClient:

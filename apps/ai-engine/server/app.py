@@ -14,6 +14,7 @@ import hmac
 import json
 import logging
 import os
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -168,6 +169,15 @@ def _log_request(
     _LOG.info("%s", json.dumps(payload))
 
 
+def _configure_request_logger() -> None:
+    if not _LOG.handlers:
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        _LOG.addHandler(handler)
+    _LOG.setLevel(logging.INFO)
+    _LOG.propagate = False
+
+
 def _check_token(service_token: str, name: str) -> bytes:
     if not service_token or any(not 33 <= ord(char) <= 126 for char in service_token):
         raise ValueError(f"{name} must contain nonempty visible ASCII without spaces")
@@ -286,8 +296,14 @@ def _mount_extract(app: FastAPI, expected: tuple[bytes, ...]) -> None:
 
 
 def build_app() -> FastAPI:
-    """Build from process configuration: ``uvicorn server.app:build_app --factory``."""
-    return create_app(
+    """Build from process configuration.
+
+    Example:
+        >>> uvicorn.run("server.app:build_app", factory=True)
+    """
+    app = create_app(
         os.getenv("AI_ENGINE_SERVICE_TOKEN", ""),
         previous_service_token=os.getenv("AI_ENGINE_PREVIOUS_SERVICE_TOKEN") or None,
     )
+    _configure_request_logger()
+    return app
