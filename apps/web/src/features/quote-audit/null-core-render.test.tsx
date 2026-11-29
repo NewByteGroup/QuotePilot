@@ -47,7 +47,7 @@ function nullableQuoteDetailFixture(): CoreSchemas['QuoteDetail'] {
   }
 }
 
-function useCoreFixture(
+function installCoreFixture(
   path: string,
   payload: CoreSchemas['InboxQuotePage'] | CoreSchemas['QuoteDetail'],
 ) {
@@ -56,7 +56,7 @@ function useCoreFixture(
 
 describe('core nullable quote render regression', () => {
   it('renders an inbox quote with null route and equipment', async () => {
-    useCoreFixture('inbox/quotes', nullableInboxFixture())
+    installCoreFixture('inbox/quotes', nullableInboxFixture())
 
     renderApp('/')
 
@@ -66,7 +66,7 @@ describe('core nullable quote render regression', () => {
 
   it('renders the approval preview without nullable route, equipment or FX', async () => {
     const detail = nullableQuoteDetailFixture()
-    useCoreFixture(`quotes/${detail.quote.id}`, detail)
+    installCoreFixture(`quotes/${detail.quote.id}`, detail)
 
     renderApp(`/quotes/${detail.quote.id}/aprovacao`)
 
@@ -76,5 +76,23 @@ describe('core nullable quote render regression', () => {
       'Synthetic inferred field: Synthetic inferred value',
     )
     expect(screen.queryByText('Câmbio aplicado')).not.toBeInTheDocument()
+    expect(screen.queryByText(/recalcula se o câmbio variar/)).not.toBeInTheDocument()
+  })
+
+  it('shows a session recovery instead of endless quote loading after a session 404', async () => {
+    server.use(
+      http.get('*/v1/session', () =>
+        HttpResponse.json({ error: 'not_found', message: 'Session not found' }, { status: 404 }),
+      ),
+    )
+
+    renderApp('/quotes/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Não foi possível carregar a empresa da sua sessão.',
+    )
+    expect(screen.getByRole('button', { name: 'Tentar novamente' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sair' })).toBeInTheDocument()
+    expect(screen.queryByText('Carregando cotação…')).not.toBeInTheDocument()
   })
 })

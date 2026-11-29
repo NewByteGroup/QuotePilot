@@ -133,7 +133,11 @@ export function ApprovalEmailPage() {
                 ) : null}
                 <SummaryRow
                   label="Validade"
-                  value={`${pricing.validityHours} h · recalcula se o câmbio variar > ${formatPercent(pricing.recalcFxThresholdPercent, 0)}`}
+                  value={
+                    pricing.fx
+                      ? `${pricing.validityHours} h · recalcula se o câmbio variar > ${formatPercent(pricing.recalcFxThresholdPercent, 0)}`
+                      : `${pricing.validityHours} h`
+                  }
                 />
               </dl>
 

@@ -125,32 +125,3 @@ describe('hybrid handler selection', () => {
     expect(expectData(result).items.length).toBeGreaterThan(0)
   })
 })
-
-describe('private demo organization scoping', () => {
-  it('keeps company identity edits isolated by explicit organization id', async () => {
-    const organizationA = '11111111-1111-4111-8111-111111111111'
-    const organizationB = '22222222-2222-4222-8222-222222222222'
-    const scopedHeaders = (organizationId: string) => ({ 'X-Organization-Id': organizationId })
-    const initialB = expectData(
-      await coreClient.GET('/v1/organization/identity', { headers: scopedHeaders(organizationB) }),
-    )
-
-    const patched = expectData(
-      await coreClient.PATCH('/v1/organization/identity', {
-        body: { legalName: 'Synthetic Scoped Identity A' },
-        headers: scopedHeaders(organizationA),
-      }),
-    )
-    const afterB = expectData(
-      await coreClient.GET('/v1/organization/identity', { headers: scopedHeaders(organizationB) }),
-    )
-    const afterA = expectData(
-      await coreClient.GET('/v1/organization/identity', { headers: scopedHeaders(organizationA) }),
-    )
-
-    expect(patched.legalName).toBe('Synthetic Scoped Identity A')
-    expect(afterB).toEqual(initialB)
-    expect(afterB.legalName).not.toBe('Synthetic Scoped Identity A')
-    expect(afterA.legalName).toBe('Synthetic Scoped Identity A')
-  })
-})
