@@ -444,7 +444,8 @@ func TestRfqPriceReprocessVersions(t *testing.T) {
 }
 
 // TestRfqPriceExportParks: a BR origin derives EXPORT — the export matrix
-// is open, so the RFQ parks with its own reason (spec S3b).
+// (spec 2026-11-28) opens block A for FOB, but no tariff rows feed it, so
+// the RFQ parks MISSING_TARIFF like an import gap (spec S3b).
 func TestRfqPriceExportParks(t *testing.T) {
 	db := testenv.Open(t)
 	org := uuid.New()
@@ -459,7 +460,7 @@ func TestRfqPriceExportParks(t *testing.T) {
 	require.NoError(t, rig.worker.Work(context.Background(), priceJob(org, uuid.New(), rfq)))
 	status, review := rfqState(t, db, org, rfq)
 	assert.Equal(t, "NEEDS_REVIEW", status)
-	assert.Equal(t, "EXPORT_MATRIX_OPEN", review)
+	assert.Equal(t, "MISSING_TARIFF", review)
 	assert.Empty(t, loadQuotes(t, db, org, rfq), "a parked RFQ writes no quote")
 	assert.Equal(t, 1, auditCountFor(t, db, org, rfq, "rfq.parked"))
 }

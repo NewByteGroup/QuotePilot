@@ -209,35 +209,40 @@ const missingTariffGroupPrefix = "MISSING_TARIFF_GROUP:"
 // MISSING_TARIFF_GROUP:<param> reason — the engine emits the freight
 // charge category (INTL_FREIGHT for FCL, AIR_FREIGHT for AIR) and the
 // quote-line category for the pass-through groups.
-func missingTariffGroups(modal pricing.Modal, reasons []pricing.Reason) []pricing.ChargeCategory {
+func missingTariffGroups(dir pricing.Direction, modal pricing.Modal, reasons []pricing.Reason) []pricing.ChargeCategory {
 	var groups []pricing.ChargeCategory
 	for _, r := range reasons {
 		s := string(r)
 		if !strings.HasPrefix(s, missingTariffGroupPrefix) {
 			continue
 		}
-		if cat, ok := missingGroupCategory(modal, strings.TrimPrefix(s, missingTariffGroupPrefix)); ok {
-			groups = append(groups, cat)
-		}
+		groups = append(groups, missingGroupCategories(dir, modal, strings.TrimPrefix(s, missingTariffGroupPrefix))...)
 	}
 	return groups
 }
 
-// missingGroupCategory maps the reason parameter to the private_tariffs
-// charge_category the group draws from.
-func missingGroupCategory(modal pricing.Modal, param string) (pricing.ChargeCategory, bool) {
+// missingGroupCategories maps the reason parameter to the private_tariffs
+// charge categories the group draws from. Export's block A is a merged
+// pool (ORIGIN_CHARGE + CUSTOMS + TERMINAL — coleta included), so an
+// empty ORIGIN_CHARGES group means all three feeders are empty.
+func missingGroupCategories(dir pricing.Direction, modal pricing.Modal, param string) []pricing.ChargeCategory {
 	switch param {
 	case string(pricing.CategoryIntlFreight), string(pricing.ChargeAirFreight):
 		if modal == pricing.ModalAIR {
-			return pricing.ChargeAirFreight, true
+			return []pricing.ChargeCategory{pricing.ChargeAirFreight}
 		}
-		return pricing.ChargeOceanFreight, true
+		return []pricing.ChargeCategory{pricing.ChargeOceanFreight}
 	case string(pricing.CategoryOriginCharges):
-		return pricing.ChargeOriginCharge, true
+		if dir == pricing.DirectionExport {
+			return []pricing.ChargeCategory{pricing.ChargeOriginCharge, pricing.ChargeCustoms, pricing.ChargeTerminal}
+		}
+		return []pricing.ChargeCategory{pricing.ChargeOriginCharge}
 	case string(pricing.CategoryCustomsDispatch):
-		return pricing.ChargeCustoms, true
+		return []pricing.ChargeCategory{pricing.ChargeCustoms}
+	case string(pricing.CategoryDestinationCharges):
+		return []pricing.ChargeCategory{pricing.ChargeDestinationCharge}
 	default:
-		return "", false
+		return nil
 	}
 }
 
