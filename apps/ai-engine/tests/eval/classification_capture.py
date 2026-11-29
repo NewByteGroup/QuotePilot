@@ -34,7 +34,8 @@ def _request(example: Example) -> ClassifyRequest:
     values = dict(line.split(": ", 1) for line in headers.splitlines() if ": " in line)
     if not separator or not values.get("Subject", "").strip():
         raise CaptureInputError(
-            "expected a Subject header and a blank line before each body"
+            f"{example.gold.email}: expected a Subject header "
+            "and a blank line before each body"
         )
     return ClassifyRequest(
         correlation_id=uuid5(NAMESPACE_URL, example.gold.email),

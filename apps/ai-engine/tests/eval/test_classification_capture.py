@@ -1,6 +1,7 @@
 import json
 import sys
 from dataclasses import replace
+from pathlib import Path
 
 import httpx
 import pytest
@@ -8,7 +9,12 @@ import pytest
 from connectors.openrouter import OpenRouterClient
 from tests.eval import classification_capture
 from tests.eval.classification_capture import _main
-from tests.eval.extraction_scoring import CORPUS, load_corpus, parse_predictions
+from tests.eval.extraction_scoring import (
+    CORPUS,
+    Example,
+    load_corpus,
+    parse_predictions,
+)
 from tests.helpers import FakeOpenRouterTransport, fixture_text
 
 
@@ -39,7 +45,13 @@ def test_capture_uses_real_adapter_and_emits_scorer_input(
         for row in output.values()
     )
     assert len(transport.decisions_requests) == len(rows)
-    for row, sent in zip(rows, transport.decisions_requests, strict=True):
+    _assert_email_projection(rows, transport.decisions_requests)
+
+
+def _assert_email_projection(
+    rows: list[Example], requests: list[httpx.Request]
+) -> None:
+    for row, sent in zip(rows, requests, strict=True):
         email = json.loads(sent.content)["state"]["untrusted_email"]
         headers, _, body = row.body.partition("\n\n")
         assert email["body_text"] == body
@@ -81,15 +93,29 @@ def test_bad_corpus_fails_before_provider_requests(
         rows[-1] = replace(rows[-1], body="Missing headers")
     transport = FakeOpenRouterTransport()
     _configure_cli(monkeypatch, transport)
-    monkeypatch.setattr(classification_capture, "load_corpus", lambda _: rows)
+    monkeypatch.setattr(classification_capture, "load_corpus", FakeCorpusLoader(rows))
     with pytest.raises(SystemExit) as error:
         _main()
     assert error.value.code == 1
     result = capsys.readouterr()
-    expected = "corpus has 6 cases" if invalid == "too_many" else "Subject header"
+    expected = _input_error(rows, invalid)
     assert expected in result.err
     assert result.out == ""
     assert not transport.decisions_requests
+
+
+class FakeCorpusLoader:
+    def __init__(self, rows: list[Example]) -> None:
+        self._rows = rows
+
+    def __call__(self, _path: Path) -> list[Example]:
+        return self._rows
+
+
+def _input_error(rows: list[Example], invalid: str) -> str:
+    if invalid == "too_many":
+        return "corpus has 6 cases"
+    return f"{rows[-1].gold.email}: expected a Subject header"
 
 
 def _configure_cli(
