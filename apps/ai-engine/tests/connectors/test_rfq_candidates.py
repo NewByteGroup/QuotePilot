@@ -103,6 +103,7 @@ def assert_structured_request(payload: dict[str, Any]) -> None:
     assert INJECTION not in system["content"]
     assert 'For the modal field, return exactly "FCL"' in system["content"]
     assert "Omit modal when only generic sea freight is stated" in system["content"]
+    assert "whole-container quantities" in system["content"]
     user_json = json.loads(user["content"])
     assert user_json == {"subject": SUBJECT, "body_text": BODY}
     assert json.dumps(payload, ensure_ascii=False).count(INJECTION) == 1
