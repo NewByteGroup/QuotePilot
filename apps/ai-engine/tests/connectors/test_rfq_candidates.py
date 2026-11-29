@@ -101,6 +101,9 @@ def assert_structured_request(payload: dict[str, Any]) -> None:
     assert system["role"] == "system"
     assert user["role"] == "user"
     assert INJECTION not in system["content"]
+    assert 'For the modal field, return exactly "FCL"' in system["content"]
+    assert "Omit modal when only generic sea freight is stated" in system["content"]
+    assert "whole-container quantities" in system["content"]
     user_json = json.loads(user["content"])
     assert user_json == {"subject": SUBJECT, "body_text": BODY}
     assert json.dumps(payload, ensure_ascii=False).count(INJECTION) == 1
@@ -136,6 +139,14 @@ def test_locode_candidate_accepts_contract_shape_with_digits() -> None:
     fields = [{"name": "origin_locode", "value": "BR001", "exact_quote": "BR001"}]
     result = extract_with_transport(transport_for_fields(fields), body="Origin: BR001.")
     assert result[0].value == "BR001"
+
+
+def test_generic_sea_modal_from_provider_is_still_rejected() -> None:
+    fields = [{"name": "modal", "value": "SEA", "exact_quote": "FCL"}]
+    with pytest.raises(
+        OpenRouterSchemaError, match="expected modal candidate to be FCL"
+    ):
+        extract_with_transport(transport_for_fields(fields))
 
 
 def mutate_fields(fields: list[dict[str, Any]], case: str) -> list[dict[str, Any]]:
