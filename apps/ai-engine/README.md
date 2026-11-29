@@ -105,11 +105,11 @@ test suite uses mocked providers, with no real traffic or live calls.
 
 ## Local extraction wiring
 
-`POST /v1/extract` is strict text-only FCL extraction wiring for local validation.
-It intentionally returns `503 extraction_reference_data_unavailable` unless a
-locally provisioned versioned reference file is configured through
-`AI_ENGINE_REFERENCE_DATA_PATH`. Do not expose this operation through a deployed
-worker yet.
+`POST /v1/extract` supports text-only FCL RFQs. It returns
+`503 extraction_reference_data_unavailable` unless an official reference file is
+configured or the isolated demo mode below is enabled. Do not enable the
+deployed worker with real tenant data until the official reference and
+production review behavior are ready.
 
 The trusted external JSON file must exactly use the pinned shape:
 
@@ -123,11 +123,12 @@ requires the upstream classification label to be `RFQ`,
 echoes the supplied classification, and never invents confidence or reference
 provenance when no audited candidates survive validation. It currently returns
 `502 invalid_provider_response` when zero reference-backed candidates remain:
-core retries rather than parking the RFQ for review, so the production behavior
-must be decided before deployment.
+core retries rather than parking the RFQ for review, so this restriction must
+be resolved before production use; the isolated demo lane may keep it.
 
-A configured but unreadable or invalid reference path fails process startup;
-leaving `AI_ENGINE_REFERENCE_DATA_PATH` unset or blank only disables extraction.
+A configured but unreadable or invalid reference path fails process startup.
+Leaving `AI_ENGINE_REFERENCE_DATA_PATH` unset disables extraction unless the
+demo snapshot is explicitly enabled.
 
 ## Reference snapshot preflight
 

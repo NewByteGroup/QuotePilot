@@ -67,6 +67,12 @@ func TestEnqueueIngestErrorWraps(t *testing.T) {
 	assert.Contains(t, err.Error(), msg.String())
 }
 
+func TestNewExtractWorkerDevReferenceGate(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		assert.Equal(t, allow, newExtractWorker(nil, nil, nil, allow).AllowDevReferences)
+	}
+}
+
 // TestNewReceiver pins the two receiver bindings: the real ReceivingClient
 // only when RESEND_API_KEY exists, else the unconfigured stub that fails
 // loudly (permanent) instead of silently disabling ingest.

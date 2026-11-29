@@ -133,7 +133,7 @@ func checkRequired(doc *extractionDoc, allowDevReferences bool) error {
 	if doc.DatasetVersion == "" {
 		return fmt.Errorf("reference_dataset_version is required")
 	}
-	if doc.DatasetVersion != referenceDatasetVersion && !(allowDevReferences && doc.DatasetVersion == devReferenceDatasetVersion) {
+	if doc.DatasetVersion != referenceDatasetVersion && (!allowDevReferences || doc.DatasetVersion != devReferenceDatasetVersion) {
 		return fmt.Errorf("reference_dataset_version %q does not match core's %q", doc.DatasetVersion, referenceDatasetVersion)
 	}
 	if doc.ModelInfo == nil || doc.ModelInfo.ExtractorModel == "" || doc.ModelInfo.AuditorModel == "" {

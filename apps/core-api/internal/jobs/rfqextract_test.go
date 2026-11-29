@@ -180,9 +180,15 @@ func fieldEnvelope(confidence float64) map[string]any {
 	}
 }
 
-// validExtraction returns a contract-valid ExtractionResult; the single
-// field carries the given auditor confidence (= the persisted minimum).
+// validExtraction returns a contract-valid ExtractionResult against the
+// official reference pin; the single field carries the given auditor
+// confidence (= the persisted minimum).
 func validExtraction(t *testing.T, confidence float64) json.RawMessage {
+	t.Helper()
+	return validExtractionForVersion(t, confidence, "2026-11-10")
+}
+
+func validExtractionForVersion(t *testing.T, confidence float64, version string) json.RawMessage {
 	t.Helper()
 	doc := map[string]any{
 		"contract_version": "1.0.0",
@@ -194,7 +200,7 @@ func validExtraction(t *testing.T, confidence float64) json.RawMessage {
 		"fields": map[string]any{
 			"origin_locode": fieldEnvelope(confidence),
 		},
-		"reference_dataset_version": "2026-11-10",
+		"reference_dataset_version": version,
 		"model_info": map[string]any{
 			"extractor_model": "anthropic/claude-haiku-5.5",
 			"auditor_model":   "perplexity/pplx-decider-v1.2",
@@ -231,15 +237,36 @@ func countAudit(t *testing.T, db *tenantdb.DB, org uuid.UUID, action string) int
 // TestRfqExtractHappyPath: RFQ → valid extraction above the gate → PRICING
 // + payload + confidence + rfq_fetch_rates enqueued transactionally + audit.
 func TestRfqExtractHappyPath(t *testing.T) {
+	cases := []struct {
+		name               string
+		version            string
+		allowDevReferences bool
+	}{
+		{name: "official", version: "2026-11-10"},
+		{name: "synthetic demo", version: "dev-synthetic-v1", allowDevReferences: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runExtractHappyPath(t, tc.version, tc.allowDevReferences)
+		})
+	}
+}
+
+func runExtractHappyPath(t *testing.T, version string, allowDevReferences bool) {
+	t.Helper()
 	db := testenv.Open(t)
 	org := uuid.New()
 	testenv.SeedOrganization(t, org, "extract-happy")
 	rfqID := seedRfq(t, db, org, "ext-happy", "PARSING", "please quote 2x40HQ Santos->Hamburg", "")
-
-	engine := &fakeAIEngine{classify: classifyResult("RFQ"), extract: validExtraction(t, 0.9)}
+	engine := &fakeAIEngine{classify: classifyResult("RFQ"), extract: validExtractionForVersion(t, 0.9, version)}
 	worker := newExtractRig(t, db, engine, platform.NewFakeStorage())
+	worker.AllowDevReferences = allowDevReferences
 	require.NoError(t, worker.Work(context.Background(), extractJob(org, uuid.New(), rfqID, 0)))
+	assertExtractHappyPath(t, db, org, rfqID, engine)
+}
 
+func assertExtractHappyPath(t *testing.T, db *tenantdb.DB, org, rfqID uuid.UUID, engine *fakeAIEngine) {
+	t.Helper()
 	r := loadExtractRfq(t, db, org, rfqID)
 	assert.Equal(t, "PRICING", r.Status)
 	assert.Equal(t, "RFQ", r.Kind)

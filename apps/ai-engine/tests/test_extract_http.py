@@ -288,6 +288,7 @@ async def extract_through_env(
 def test_environment_selects_extraction_and_auditor_models(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str
 ) -> None:
+    monkeypatch.delenv("AI_ENGINE_DEV_REFERENCE_DATA", raising=False)
     reference_file = tmp_path / "refs.json"
     write_reference_file(reference_file)
     monkeypatch.setenv("AI_ENGINE_REFERENCE_DATA_PATH", str(reference_file))
@@ -353,6 +354,7 @@ async def post_extract_through_lifespan(
 def configure_lifespan_reference_env(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, configure_refs: bool
 ) -> None:
+    monkeypatch.delenv("AI_ENGINE_DEV_REFERENCE_DATA", raising=False)
     if configure_refs:
         reference_file = tmp_path / "refs.json"
         write_reference_file(reference_file)
