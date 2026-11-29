@@ -1,0 +1,15 @@
+{
+  "id": "synthetic-inbox-1",
+  "model": "typesafe/jev-1.14",
+  "answers": {
+    "intent_kind": {
+      "type": "choice",
+      "choice": "RFQ",
+      "probabilities": {
+        "RFQ": 0.9,
+        "TARIFF_UPDATE": 0.05,
+        "OTHER": 0.05
+      }
+    }
+  }
+}
