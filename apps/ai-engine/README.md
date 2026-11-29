@@ -63,7 +63,26 @@ uv run --no-sync python -m server
 ```
 
 The module runner uses loopback `127.0.0.1` and port `8000` by default; set
-`PORT` to choose another local port. Request logs are emitted as bare JSON.
+`HOST` and `PORT` to choose another local binding. Request logs are emitted as
+bare JSON.
+
+## Local container image
+
+From the repository root, build the local-only image:
+
+```sh
+docker build -t quotepilot-ai-engine:local apps/ai-engine
+```
+
+Run it bound to loopback with environment variable names only; never bake keys
+or other secrets into the image:
+
+```sh
+docker run --rm -p 127.0.0.1:8000:8000 -e AI_ENGINE_SERVICE_TOKEN -e OPENROUTER_API_KEY quotepilot-ai-engine:local
+```
+
+This image is for local validation only, is not a Railway or cloud deployment,
+and must not publish the port publicly. It currently supports classify only.
 
 Core configuration uses `AI_ENGINE_URL` and `AI_ENGINE_SERVICE_TOKEN`. This
 host currently supports classify only; no real traffic or live provider tests

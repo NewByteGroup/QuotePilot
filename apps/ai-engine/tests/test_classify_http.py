@@ -16,7 +16,7 @@ from fastapi import FastAPI
 
 from connectors.openrouter import OpenRouterClient
 from connectors.openrouter.inbox_classifier import JEV_MODEL, InboxClassifier
-from server.__main__ import _local_port, request_log_config
+from server.__main__ import _listen_host, _local_port, request_log_config
 from server.app import _ANSWER_TIMEOUT_SECONDS, build_app, create_app
 from tests.helpers import FakeOpenRouterTransport, fixture_text
 
@@ -357,6 +357,26 @@ def test_local_port_defaults_or_uses_explicit_value(
         monkeypatch.setenv("PORT", port)
 
     assert _local_port() == (8123 if port == "8123" else 8000)
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        (None, "127.0.0.1"),
+        ("", "127.0.0.1"),
+        ("  ", "127.0.0.1"),
+        (" 0.0.0.0 ", "0.0.0.0"),
+    ],
+)
+def test_listen_host_defaults_or_uses_explicit_value(
+    monkeypatch: pytest.MonkeyPatch, host: str | None, expected: str
+) -> None:
+    if host is None:
+        monkeypatch.delenv("HOST", raising=False)
+    else:
+        monkeypatch.setenv("HOST", host)
+
+    assert _listen_host() == expected
 
 
 def test_direct_factory_configures_one_bare_json_stdout_handler(

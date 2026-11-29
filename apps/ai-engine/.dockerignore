@@ -1,0 +1,10 @@
+**
+!pyproject.toml
+!uv.lock
+!connectors/
+!connectors/**
+!server/
+!server/**
+**/__pycache__/
+**/*.pyc
+**/.env*
