@@ -6,6 +6,7 @@ import { QueryFallback } from '@/components/panel'
 import { Button } from '@/components/ui/button'
 import { equipmentLabel, formatMoney } from '@/features/inbox/format'
 import { formatDecimal, formatPercent, initials } from '@/lib/format'
+import { CORE_MOCK_ENABLED } from '@/lib/mock-flag'
 import { cn } from '@/lib/utils'
 
 function SummaryRow({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
@@ -23,7 +24,7 @@ export function ApprovalEmailPage() {
   const { quoteId = '' } = useParams()
   const detail = useQuoteDetail(quoteId)
   const session = useSession()
-  const identity = useCompanyIdentity()
+  const identity = useCompanyIdentity(CORE_MOCK_ENABLED)
 
   if (!detail.data) {
     return (
@@ -38,8 +39,8 @@ export function ApprovalEmailPage() {
   const inferredItems =
     pricing?.sections.flatMap((section) => section.items).filter((i) => i.inferred) ?? []
   const auditPath = `/quotes/${quote.id}`
-  const brandColor = identity.data?.primaryColor ?? '#0f172a'
-  const logoUrl = identity.data?.letterheadLogoUrl
+  const brandColor = (CORE_MOCK_ENABLED ? identity.data?.primaryColor : undefined) ?? '#0f172a'
+  const logoUrl = CORE_MOCK_ENABLED ? identity.data?.letterheadLogoUrl : undefined
 
   return (
     <main className="min-w-0 flex-1 space-y-5 p-6">

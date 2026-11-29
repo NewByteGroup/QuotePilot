@@ -131,11 +131,12 @@ export function useUpdatePricingAutomation() {
   })
 }
 
-export function useCompanyIdentity() {
+export function useCompanyIdentity(enabled = true) {
   return useQuery({
     queryKey: COMPANY_IDENTITY_KEY,
     queryFn: async () =>
       unwrap('GET /v1/organization/identity', await coreClient.GET('/v1/organization/identity')),
+    enabled,
   })
 }
 

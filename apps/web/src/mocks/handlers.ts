@@ -169,7 +169,7 @@ export function resetMockState() {
 }
 
 // Contract mock: lets web run without core-api (ADR-001, contracts first).
-export const handlers = [
+const coreWorkflowHandlers = [
   http.get('/v1/session', ({ response }) => response(200).json(session)),
   http.post('/v1/session/organization', async ({ request, response }) => {
     const { organizationId } = await request.json()
@@ -220,6 +220,9 @@ export const handlers = [
     }
     return response(200).json(buildQuoteDetail(quote, session.organization))
   }),
+]
+
+const remainingHandlers = [
   http.get('/v1/rates/net-rate-tables', ({ response }) =>
     response(200).json(organizationNetRates(new Date())),
   ),
@@ -287,3 +290,7 @@ export const handlers = [
     response(200).json(buildRepairOverview(new Date())),
   ),
 ]
+
+export function selectContractHandlers(coreMockEnabled: boolean) {
+  return coreMockEnabled ? [...coreWorkflowHandlers, ...remainingHandlers] : remainingHandlers
+}
