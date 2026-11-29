@@ -343,7 +343,8 @@ func (f FixedFee) validate() error {
 	}
 	switch f.Category {
 	case CategoryIntlFreight, CategoryOriginCharges, CategoryTerminalStorage,
-		CategoryCustomsDispatch, CategorySurcharge:
+		CategoryCustomsDispatch, CategorySurcharge, CategoryInsurance,
+		CategoryDestinationCharges:
 		return nil
 	default:
 		return fmt.Errorf("unknown category %q", f.Category)

@@ -33,21 +33,30 @@ func Price(in Input, clock func() time.Time) (Output, error) {
 	if early != nil {
 		return earlyOutput(out, early), nil
 	}
+	if in.Direction == DirectionExport {
+		return priceExport(in, g, out), nil
+	}
 	return priceImport(in, g, out), nil
 }
 
-// earlyOutput renders EXPORT, non-MVP modals and sea-on-air as
-// INCOMPLETE with their reason, and DDP as COMPLETE with zero lines.
+// earlyOutput renders non-MVP modals and sea-on-air as INCOMPLETE with
+// their reason, and the nothing-payable exits (DDP import, EXW export)
+// as COMPLETE with zero lines and their direction's assumption set.
 func earlyOutput(out Output, e *earlyExit) Output {
 	emptyCollections(&out)
-	if e.ddp {
+	if e.ddp || e.exw {
 		out.Reasons = []Reason{}
-		out.Assumptions = sortedSet(map[Assumption]struct{}{
-			AssumptionDDPNothingPayable: {},
-			AssumptionImportMatrixOnly:  {},
-			AssumptionTaxesExcluded:     {},
-			AssumptionNoInsuranceLine:   {},
-		})
+		assumps := map[Assumption]struct{}{
+			AssumptionTaxesExcluded:   {},
+			AssumptionNoInsuranceLine: {},
+		}
+		if e.ddp {
+			assumps[AssumptionDDPNothingPayable] = struct{}{}
+			assumps[AssumptionImportMatrixOnly] = struct{}{}
+		} else {
+			assumps[AssumptionExporterPayableNone] = struct{}{}
+		}
+		out.Assumptions = sortedSet(assumps)
 		return out
 	}
 	out.Status = StatusIncomplete
@@ -103,9 +112,56 @@ func priceImport(in Input, g *groups, out Output) Output {
 	return a.render(out)
 }
 
+// priceExport implements the export matrix's four blocks (spec
+// 2026-11-28): A origin (incl. coleta), B freight on the exact import
+// machinery, C declared insurance, D destination charges. CIF base,
+// terminal bands and customs FX are import-only and never run here.
+func priceExport(in Input, g *groups, out Output) Output {
+	a := newExportAssembly(in, g)
+	resolved := a.resolvedTariffs()
+	verdict := assessOffer(in, g)
+	if verdict.offer != nil && !verdict.ignored {
+		a.assume(AssumptionOfferStrictCoverage)
+	}
+	a.offerWarnings(verdict)
+	a.preCarriageSkips(verdict, g)
+	a.buildFreight(g, resolved, verdict)
+	a.buildExportOrigin(g, resolved, verdict)
+	a.buildInsurance(g)
+	a.buildExportLocalGroups(g, resolved, verdict)
+	a.finishReasonsAndAssumptions()
+	return a.render(out)
+}
+
 // newAssembly wires an assembly with the always-true import
 // assumptions (spec §9) already recorded.
 func newAssembly(in Input) *assembly {
+	a := baseAssembly(in)
+	a.assume(AssumptionImportMatrixOnly, AssumptionTaxesExcluded, AssumptionNoInsuranceLine)
+	return a
+}
+
+// newExportAssembly wires an assembly with the export assumption set
+// (spec 2026-11-28 §export): IMPORT_MATRIX_ONLY is never emitted;
+// NO_INSURANCE_LINE applies only while the matrix keeps block C closed
+// (an open block either prices the declared premium or reports it
+// missing); EXPORT_DUTIES_AS_DESTINATION marks DDP's duties inside
+// block D.
+func newExportAssembly(in Input, g *groups) *assembly {
+	a := baseAssembly(in)
+	a.assume(AssumptionTaxesExcluded)
+	if !g.insurance {
+		a.assume(AssumptionNoInsuranceLine)
+	}
+	if in.Incoterm == IncotermDDP {
+		a.assume(AssumptionExportDutiesAsDestination)
+	}
+	return a
+}
+
+// baseAssembly builds the shared assembly state and records the
+// modal-driven assumptions common to both directions.
+func baseAssembly(in Input) *assembly {
 	a := &assembly{
 		in:      in,
 		fxr:     newFXResolver(in),
@@ -113,7 +169,6 @@ func newAssembly(in Input) *assembly {
 		warns:   make(map[string]struct{}),
 		assumps: make(map[Assumption]struct{}),
 	}
-	a.assume(AssumptionImportMatrixOnly, AssumptionTaxesExcluded, AssumptionNoInsuranceLine)
 	if in.Modal == ModalAIR {
 		a.assume(AssumptionAirFactor)
 	}
@@ -121,11 +176,17 @@ func newAssembly(in Input) *assembly {
 }
 
 // resolvedTariffs runs version resolution then drops out-of-MVP
-// pre-carriage charge codes with a warning (spec §3 FCA note).
+// pre-carriage charge codes with a warning (spec §3 FCA note). Export
+// keeps them on the charge categories feeding block A — factory pickup
+// (coleta) is part of the exporter's origin scope (spec 2026-11-28 §4).
 func (a *assembly) resolvedTariffs() []TariffCandidate {
 	resolved := resolveTariffs(a.in.Tariffs, a.in.QuoteDate, a.in.PricedAt)
 	kept := resolved[:0]
 	for _, r := range resolved {
+		if isPreCarriage(r.ChargeCode) && a.exportFeederCategory(r.ChargeCategory) {
+			kept = append(kept, r)
+			continue
+		}
 		if a.skipPreCarriage(r.ChargeCode) {
 			continue
 		}
@@ -134,13 +195,30 @@ func (a *assembly) resolvedTariffs() []TariffCandidate {
 	return kept
 }
 
+// exportFeederCategory reports the charge categories whose pre-carriage
+// rows stay in scope for export: ORIGIN_CHARGE, CUSTOMS and TERMINAL
+// all feed export block A. Import and every other category keep the
+// out-of-MVP skip unchanged.
+func (a *assembly) exportFeederCategory(chcat ChargeCategory) bool {
+	if a.in.Direction != DirectionExport {
+		return false
+	}
+	switch chcat {
+	case ChargeOriginCharge, ChargeCustoms, ChargeTerminal:
+		return true
+	default:
+		return false
+	}
+}
+
 // preCarriageSkips warns for the out-of-MVP inland/pre-carriage codes
 // the other candidate paths drop silently (spec §3 FCA note): every
 // charge of a usable offer and every org fixed fee scoped to an open
 // group. A rejected offer never reaches a pool — its offer-level
 // warning already says it was skipped — so only usable offers are
 // scanned; a fixed fee in a closed group was never a candidate, so its
-// skip must not warn.
+// skip must not warn. Export block-A fees never reach this guard at
+// all: their pre-carriage codes price as coleta lines.
 func (a *assembly) preCarriageSkips(v offerVerdict, g *groups) {
 	if v.usable != nil {
 		for _, ch := range v.usable.Charges {
@@ -148,15 +226,26 @@ func (a *assembly) preCarriageSkips(v offerVerdict, g *groups) {
 		}
 	}
 	for _, f := range a.in.FixedFees {
+		if a.exportOriginFee(f) {
+			continue
+		}
 		if groupOpen(g, f.Category) {
 			a.skipPreCarriage(f.ChargeCode)
 		}
 	}
 }
 
+// exportOriginFee reports a fixed fee scoped to export block A: its
+// pre-carriage code is in scope (the coleta belongs to the proposal),
+// so it prices instead of skipping with a warning.
+func (a *assembly) exportOriginFee(f FixedFee) bool {
+	return a.in.Direction == DirectionExport && f.Category == CategoryOriginCharges
+}
+
 // groupOpen reports whether a fixed-fee category's cost group is open
 // under the resolved matrix — the surcharge pool follows the freight
-// payer's incoterm like the SURCHARGE groupSpec does.
+// payer's incoterm like the SURCHARGE groupSpec does, and the two
+// export-only categories read their own matrix columns.
 func groupOpen(g *groups, cat Category) bool {
 	switch cat {
 	case CategoryIntlFreight, CategorySurcharge:
@@ -167,6 +256,10 @@ func groupOpen(g *groups, cat Category) bool {
 		return g.terminal
 	case CategoryCustomsDispatch:
 		return g.customs
+	case CategoryInsurance:
+		return g.insurance
+	case CategoryDestinationCharges:
+		return g.destination
 	}
 	return false
 }
@@ -384,6 +477,90 @@ func (a *assembly) buildPassThroughGroups(g *groups, resolved []TariffCandidate,
 			a.buildGroup(s, resolved, v)
 		}
 	}
+}
+
+// buildExportLocalGroups prices export block D plus the surcharge pool:
+// the destination pool is required while the matrix opens it; the
+// surcharge pool opens with freight exactly like import — never a gap.
+func (a *assembly) buildExportLocalGroups(g *groups, resolved []TariffCandidate, v offerVerdict) {
+	for _, s := range []groupSpec{
+		{CategoryDestinationCharges, ChargeDestinationCharge, g.destination, true},
+		{CategorySurcharge, ChargeSurcharge, g.freight, false},
+	} {
+		if s.on {
+			a.buildGroup(s, resolved, v)
+		}
+	}
+}
+
+// exportOriginCats are the charge categories feeding export block A:
+// ORIGIN_CHARGE, CUSTOMS and TERMINAL — factory pickup, DU-E export
+// dispatch and origin THC/BL/ISPS all land on ORIGIN_CHARGES lines
+// (spec 2026-11-28 §export step 4).
+var exportOriginCats = []ChargeCategory{ChargeOriginCharge, ChargeCustoms, ChargeTerminal}
+
+// buildExportOrigin prices export block A: one ORIGIN_CHARGES pool fed
+// by every origin-side charge category — including the pre-carriage
+// (coleta) rows resolvedTariffs kept for export — plus usable offer
+// charges and org fixed fees. A priced coleta row records the
+// EXPORT_PRE_CARRIAGE_IN_SCOPE assumption.
+func (a *assembly) buildExportOrigin(g *groups, resolved []TariffCandidate, v offerVerdict) {
+	if !g.origin {
+		return
+	}
+	var cands []candLine
+	for _, chcat := range exportOriginCats {
+		cands = append(cands, tariffCandsFor(chcat, CategoryOriginCharges, a.in, resolved, a.fxr)...)
+		if v.usable != nil {
+			cands = append(cands, offerCandsFor(chcat, CategoryOriginCharges, v.usable, a.in, a.fxr)...)
+		}
+	}
+	res := collectGroup(cands)
+	winners := append(res.winners, exportFixedFeeCands(CategoryOriginCharges, a.in.FixedFees, a.fxr)...)
+	if len(winners) == 0 {
+		a.missingGroup(CategoryOriginCharges, v)
+	}
+	preCarriagePriced := false
+	for _, c := range winners {
+		if isPreCarriage(c.code) {
+			preCarriagePriced = true
+		}
+		a.emitPass(c)
+	}
+	if preCarriagePriced {
+		a.assume(AssumptionExportPreCarriage)
+	}
+	for _, c := range res.alternates {
+		a.alts = append(a.alts, toLine(c, passThroughSell(c), passThroughSellOriginal(c)))
+	}
+}
+
+// buildInsurance prices export block C: the declared international
+// insurance premium passes through at cost flagged DECLARED_BASIS. A
+// nil declared amount while the matrix opens C is absent input —
+// MISSING_DECLARED_INSURANCE, never a silent zero. Insurance-scoped org
+// fixed fees add on like any open pool's scoped fees.
+func (a *assembly) buildInsurance(g *groups) {
+	if !g.insurance {
+		return
+	}
+	if a.in.DeclaredInsurance == nil {
+		a.reason(ReasonMissingDeclaredInsurance)
+	} else {
+		c := candLine{
+			cat:   CategoryInsurance,
+			code:  "INSURANCE",
+			desc:  "Declared international insurance",
+			src:   SourceManualOverride,
+			ccy:   a.in.DeclaredInsurance.Currency,
+			net:   a.in.DeclaredInsurance.Amount,
+			flags: []string{FlagDeclaredBasis},
+		}
+		if priceCand(&c, a.fxr) {
+			a.emitPass(c)
+		}
+	}
+	a.emitPassFees(CategoryInsurance)
 }
 
 func (a *assembly) buildGroup(s groupSpec, resolved []TariffCandidate, v offerVerdict) {
