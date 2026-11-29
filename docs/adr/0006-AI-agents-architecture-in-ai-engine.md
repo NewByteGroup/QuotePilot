@@ -31,7 +31,7 @@ Instead of a generative LLM, Stage 2 uses **Jev** (`System One API` — cloud in
     - `has_carrier_rate_sheet`: `Noul()`
     - `is_marketing_or_autoresp`: `Noul()`
     - `modal_hint`: `Choice(["FCL", "LCL", "AIR", "UNKNOWN"])`
-- **Auditable routing in code:** The probability thresholds that map Jev's output to `RFQ`, `TARIFF_UPDATE`, or `OTHER` (`status = IGNORED`) live as versioned code in the repository.
+- **Auditable routing in code:** The probability thresholds that map Jev's output to `RFQ`, `TARIFF_UPDATE`, or `OTHER` (`status = IGNORED`) live as versioned code in the repository. `OTHER` bypasses extraction and quote review; review of a routing mistake belongs to the ignored-mail filter and reclassification flow described in RFC-002, not to quote approval.
 
 ### 2. Stage 3 (`Extract`) — 3-Step Deterministic DAG (`agents/rfq_extractor.py`)
 
