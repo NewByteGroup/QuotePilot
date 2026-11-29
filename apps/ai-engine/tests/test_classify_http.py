@@ -375,6 +375,22 @@ def test_direct_factory_configures_one_bare_json_stdout_handler(
     assert logger.propagate is False
 
 
+def test_direct_factory_preserves_preconfigured_request_logger(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    logger = logging.Logger("test.ai_engine.requests", logging.ERROR)
+    handler = logging.NullHandler()
+    logger.addHandler(handler)
+    monkeypatch.setattr("server.app._LOG", logger)
+    monkeypatch.setenv("AI_ENGINE_SERVICE_TOKEN", SERVICE_TOKEN)
+
+    build_app()
+
+    assert logger.handlers == [handler]
+    assert logger.level == logging.ERROR
+    assert logger.propagate is True
+
+
 class FakeLifespanOpenRouterClient:
     instances: ClassVar[list[FakeLifespanOpenRouterClient]] = []
 

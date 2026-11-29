@@ -137,10 +137,11 @@ def _log_classify(
 
 
 def _configure_request_logger() -> None:
-    if not _LOG.handlers:
-        handler = logging.StreamHandler(sys.stdout)
-        handler.setFormatter(logging.Formatter("%(message)s"))
-        _LOG.addHandler(handler)
+    if _LOG.handlers:
+        return
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    _LOG.addHandler(handler)
     _LOG.setLevel(logging.INFO)
     _LOG.propagate = False
 
@@ -222,7 +223,9 @@ def build_app() -> FastAPI:
     """Build from process configuration.
 
     Example:
-        >>> uvicorn.run("server.app:build_app", factory=True)
+        >>> uvicorn.run(
+        ...     "server.app:build_app", factory=True, access_log=False
+        ... )
     """
     app = create_app(
         os.getenv("AI_ENGINE_SERVICE_TOKEN", ""),
