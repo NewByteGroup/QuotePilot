@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 
 from connectors.openrouter import OpenRouterClient
+from connectors.openrouter.inbox_classifier import JEV_MODEL, InboxClassifier
 from connectors.openrouter.rfq_candidates import EXTRACTION_MODEL
 from server.app import _extractor_from_env, create_app
 from server.extraction import (
@@ -385,14 +386,12 @@ def test_blank_classifier_primary_model_uses_default(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
     import server.app as app_module
-    from connectors.openrouter.inbox_classifier import JEV_MODEL
 
     models: list[str] = []
-    real = app_module.InboxClassifier
 
-    def recording(client: OpenRouterClient, *, model: str) -> Any:
+    def recording(client: OpenRouterClient, *, model: str) -> InboxClassifier:
         models.append(model)
-        return real(client, model=model)
+        return InboxClassifier(client, model=model)
 
     monkeypatch.setattr(app_module, "InboxClassifier", recording)
     monkeypatch.setenv("AI_UC1_CLASSIFY_PRIMARY_MODEL", value)
