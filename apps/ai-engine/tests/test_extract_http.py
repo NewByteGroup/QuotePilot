@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi import FastAPI
 
 from connectors.openrouter import OpenRouterClient
 from connectors.openrouter.rfq_candidates import EXTRACTION_MODEL
@@ -209,17 +210,15 @@ def test_extract_rejects_invalid_or_oversized_requests_without_provider_calls(
     assert not provider.requests
 
 
-def test_audit_wrong_keys_or_bool_confidence_is_bad_provider_response() -> None:
-    wrong_keys = post_extract(good_transport(decisions_body=audit_body(NAMES[:-1])))
-    wrong_keys_provider_result = wrong_keys.json()
-    boolean = post_extract(good_transport(decisions_body=audit_body(value=True)))
+@pytest.mark.parametrize(
+    "decisions_body",
+    [audit_body(NAMES[:-1]), audit_body(value=True), audit_body(value="0.8")],
+)
+def test_invalid_audit_answer_is_bad_provider_response(decisions_body: str) -> None:
+    response = post_extract(good_transport(decisions_body=decisions_body))
 
-    assert wrong_keys.status_code == boolean.status_code == 502
-    assert (
-        wrong_keys_provider_result
-        == boolean.json()
-        == {"error": "invalid_provider_response"}
-    )
+    assert response.status_code == 502
+    assert response.json() == {"error": "invalid_provider_response"}
 
 
 def chat_with_unknown_origin() -> str:
@@ -324,3 +323,91 @@ def test_no_reference_backed_candidates_does_not_call_auditor() -> None:
     assert response.json() == {"error": "invalid_provider_response"}
     assert len(provider.chat_requests) == 1
     assert not provider.decisions_requests
+
+
+def patch_openrouter_factory(
+    monkeypatch: pytest.MonkeyPatch, provider: FakeOpenRouterTransport
+) -> None:
+    def client_from_env() -> OpenRouterClient:
+        return OpenRouterClient("test-key", transport=provider)
+
+    monkeypatch.setattr(OpenRouterClient, "from_env", staticmethod(client_from_env))
+
+
+async def post_extract_through_lifespan(app: FastAPI) -> httpx.Response:
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=transport, base_url="http://ai-engine.test"
+        ) as gateway,
+    ):
+        return await gateway.post("/v1/extract", json=payload(), headers=HEADER)
+
+
+def configure_lifespan_reference_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, configure_refs: bool
+) -> None:
+    if configure_refs:
+        reference_file = tmp_path / "refs.json"
+        write_reference_file(reference_file)
+        monkeypatch.setenv("AI_ENGINE_REFERENCE_DATA_PATH", str(reference_file))
+    else:
+        monkeypatch.delenv("AI_ENGINE_REFERENCE_DATA_PATH", raising=False)
+
+
+@pytest.mark.parametrize(("configure_refs", "status"), [(True, 200), (False, 503)])
+def test_lifespan_loads_reference_extractor_from_environment(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    configure_refs: bool,
+    status: int,
+) -> None:
+    provider = good_transport()
+    patch_openrouter_factory(monkeypatch, provider)
+    monkeypatch.setenv("AI_UC1_CLASSIFY_PRIMARY_MODEL", "")
+    configure_lifespan_reference_env(monkeypatch, tmp_path, configure_refs)
+    app = create_app(TOKEN)
+
+    response = asyncio.run(post_extract_through_lifespan(app))
+
+    assert response.status_code == status
+    expected_calls = 1 if configure_refs else 0
+    assert (
+        len(provider.chat_requests)
+        == len(provider.decisions_requests)
+        == expected_calls
+    )
+
+
+def patch_fixed_openrouter_factory(
+    monkeypatch: pytest.MonkeyPatch, client: OpenRouterClient
+) -> None:
+    def client_from_env() -> OpenRouterClient:
+        return client
+
+    monkeypatch.setattr(OpenRouterClient, "from_env", staticmethod(client_from_env))
+
+
+async def assert_extractor_survives_lifespan(
+    app: FastAPI, extractor: RFQExtraction
+) -> None:
+    async with app.router.lifespan_context(app):
+        assert app.state.extractor is extractor
+    assert app.state.extractor is extractor
+
+
+def test_lifespan_preserves_injected_extractor_without_reference_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = good_transport()
+    client = OpenRouterClient("test-key", transport=provider)
+    patch_fixed_openrouter_factory(monkeypatch, client)
+    monkeypatch.delenv("AI_ENGINE_REFERENCE_DATA_PATH", raising=False)
+    extractor = RFQExtraction(client, refs())
+    app = create_app(TOKEN, extractor=extractor)
+
+    asyncio.run(assert_extractor_survives_lifespan(app, extractor))
+
+    assert app.state.extractor is extractor
+    assert not provider.requests

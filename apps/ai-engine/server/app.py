@@ -236,29 +236,38 @@ def _extractor_from_env(client: OpenRouterClient) -> RFQExtraction | None:
     )
 
 
+def _configure_runtime(app: FastAPI, client: OpenRouterClient) -> None:
+    model = os.getenv("AI_UC1_CLASSIFY_PRIMARY_MODEL", "").strip() or JEV_MODEL
+    fallback_model = os.getenv(
+        "AI_UC1_CLASSIFY_FALLBACK_MODEL", _FALLBACK_MODEL
+    ).strip()
+    app.state.classifier = InboxClassifier(client, model=model)
+    app.state.fallback_classifier = (
+        InboxClassifier(client, model=fallback_model)
+        if fallback_model and fallback_model != model
+        else None
+    )
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     if app.state.classifier is not None:
         yield
         return
-    model = os.getenv("AI_UC1_CLASSIFY_PRIMARY_MODEL", JEV_MODEL).strip()
-    fallback_model = os.getenv(
-        "AI_UC1_CLASSIFY_FALLBACK_MODEL", _FALLBACK_MODEL
-    ).strip()
+    injected_extractor: RFQExtraction | None = app.state.extractor
     async with OpenRouterClient.from_env() as client:
-        app.state.classifier = InboxClassifier(client, model=model)
-        app.state.fallback_classifier = (
-            InboxClassifier(client, model=fallback_model)
-            if fallback_model and fallback_model != model
-            else None
-        )
-        app.state.extractor = _extractor_from_env(client)
         try:
+            _configure_runtime(app, client)
+            app.state.extractor = (
+                injected_extractor
+                if injected_extractor is not None
+                else _extractor_from_env(client)
+            )
             yield
         finally:
             app.state.classifier = None
             app.state.fallback_classifier = None
-            app.state.extractor = None
+            app.state.extractor = injected_extractor
 
 
 def _mount_classify(app: FastAPI, expected: tuple[bytes, ...]) -> None:
