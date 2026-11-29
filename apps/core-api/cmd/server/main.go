@@ -76,7 +76,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	riverClient, err := startJobs(ctx, db, store, mailer, newReceiver(&cfg), newSender(&cfg), newStorage(), newOutboundFrom(&cfg), newAIEngine(&cfg), newRateFetcher(&cfg))
+	riverClient, err := startJobs(ctx, db, store, mailer, newReceiver(&cfg), newSender(&cfg), newStorage(), newOutboundFrom(&cfg), newAIEngine(&cfg), newRateFetcher(&cfg), cfg.AIEngineDevReferenceData)
 	if err != nil {
 		return err
 	}
@@ -460,6 +460,15 @@ func notFoundJSON(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(body)
 }
 
+// newExtractWorker binds the extraction worker's demo-only reference gate in
+// one testable factory instead of relying on post-construction wiring at the
+// composition root.
+func newExtractWorker(db tenantdb.TenantRunner, engine aiengine.Client, storage platform.ObjectStorage, allowDevReferences bool) *jobs.RfqExtractWorker {
+	worker := jobs.NewRfqExtractWorker(db, engine, storage)
+	worker.AllowDevReferences = allowDevReferences
+	return worker
+}
+
 // startJobs builds the River client over the qp_app pool — the driver
 // shares the request path's connections — with the worker registry: the
 // spike's echo_tenant plus auth_mail_send, the durable magic-link delivery
@@ -468,14 +477,14 @@ func notFoundJSON(w http.ResponseWriter, _ *http.Request) {
 // per-job path leaves dead (migration 0014), and rfq_ingest, stage S1 of
 // the quote pipeline (spec section 4). The reindexer is disabled (its
 // fast schedule was a spike affordance; production never owns it).
-func startJobs(ctx context.Context, db *tenantdb.DB, store *platform.Store, mailer platform.MailSender, recv resend.Receiver, sender resend.Sender, storage platform.ObjectStorage, outboundFrom string, engine aiengine.Client, fetcher carrier.Fetcher) (*river.Client[pgx.Tx], error) {
+func startJobs(ctx context.Context, db *tenantdb.DB, store *platform.Store, mailer platform.MailSender, recv resend.Receiver, sender resend.Sender, storage platform.ObjectStorage, outboundFrom string, engine aiengine.Client, fetcher carrier.Fetcher, allowDevReferences bool) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, jobs.NewEchoTenantWorker(db))
 	river.AddWorker(workers, jobs.NewAuthMailWorker(store, mailer, time.Now))
 	river.AddWorker(workers, jobs.NewAuthMailSweepWorker(store))
 	ingest := jobs.NewRfqIngestWorker(db, recv, storage)
 	river.AddWorker(workers, ingest)
-	extract := jobs.NewRfqExtractWorker(db, engine, storage)
+	extract := newExtractWorker(db, engine, storage, allowDevReferences)
 	river.AddWorker(workers, extract)
 	rates := jobs.NewRfqRatesWorker(db, fetcher, time.Now)
 	river.AddWorker(workers, rates)

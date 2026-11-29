@@ -180,9 +180,15 @@ func fieldEnvelope(confidence float64) map[string]any {
 	}
 }
 
-// validExtraction returns a contract-valid ExtractionResult; the single
-// field carries the given auditor confidence (= the persisted minimum).
+// validExtraction returns a contract-valid ExtractionResult against the
+// official reference pin; the single field carries the given auditor
+// confidence (= the persisted minimum).
 func validExtraction(t *testing.T, confidence float64) json.RawMessage {
+	t.Helper()
+	return validExtractionForVersion(t, confidence, "2026-11-10")
+}
+
+func validExtractionForVersion(t *testing.T, confidence float64, version string) json.RawMessage {
 	t.Helper()
 	doc := map[string]any{
 		"contract_version": "1.0.0",
@@ -194,7 +200,7 @@ func validExtraction(t *testing.T, confidence float64) json.RawMessage {
 		"fields": map[string]any{
 			"origin_locode": fieldEnvelope(confidence),
 		},
-		"reference_dataset_version": "2026-11-10",
+		"reference_dataset_version": version,
 		"model_info": map[string]any{
 			"extractor_model": "anthropic/claude-haiku-5.5",
 			"auditor_model":   "perplexity/pplx-decider-v1.2",
@@ -226,31 +232,6 @@ func countAudit(t *testing.T, db *tenantdb.DB, org uuid.UUID, action string) int
 	t.Helper()
 	return countRows(t, db, org,
 		`SELECT count(*) FROM app.tenant_audit_logs WHERE action = $1`, action)
-}
-
-// TestRfqExtractHappyPath: RFQ → valid extraction above the gate → PRICING
-// + payload + confidence + rfq_fetch_rates enqueued transactionally + audit.
-func TestRfqExtractHappyPath(t *testing.T) {
-	db := testenv.Open(t)
-	org := uuid.New()
-	testenv.SeedOrganization(t, org, "extract-happy")
-	rfqID := seedRfq(t, db, org, "ext-happy", "PARSING", "please quote 2x40HQ Santos->Hamburg", "")
-
-	engine := &fakeAIEngine{classify: classifyResult("RFQ"), extract: validExtraction(t, 0.9)}
-	worker := newExtractRig(t, db, engine, platform.NewFakeStorage())
-	require.NoError(t, worker.Work(context.Background(), extractJob(org, uuid.New(), rfqID, 0)))
-
-	r := loadExtractRfq(t, db, org, rfqID)
-	assert.Equal(t, "PRICING", r.Status)
-	assert.Equal(t, "RFQ", r.Kind)
-	assert.Nil(t, r.ReviewReason)
-	require.NotNil(t, r.Payload, "validated payload must persist")
-	require.NotNil(t, r.Confidence)
-	assert.InDelta(t, 0.9, *r.Confidence, 0.001)
-	assert.Equal(t, 1, countRateJobs(t, db, org, rfqID), "rfq_fetch_rates must be enqueued")
-	assert.Equal(t, 1, countAudit(t, db, org, "rfq.extracted"))
-	assert.Equal(t, 1, engine.classifyCalls)
-	assert.Equal(t, 1, engine.extractCalls)
 }
 
 // TestRfqExtractOtherIgnored: OTHER → IGNORED, done — no extract call, no

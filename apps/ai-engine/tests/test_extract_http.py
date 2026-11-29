@@ -288,6 +288,7 @@ async def extract_through_env(
 def test_environment_selects_extraction_and_auditor_models(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str
 ) -> None:
+    monkeypatch.delenv("AI_ENGINE_DEV_REFERENCE_DATA", raising=False)
     reference_file = tmp_path / "refs.json"
     write_reference_file(reference_file)
     monkeypatch.setenv("AI_ENGINE_REFERENCE_DATA_PATH", str(reference_file))
@@ -335,7 +336,9 @@ def patch_openrouter_factory(
     monkeypatch.setattr(OpenRouterClient, "from_env", staticmethod(client_from_env))
 
 
-async def post_extract_through_lifespan(app: FastAPI) -> httpx.Response:
+async def post_extract_through_lifespan(
+    app: FastAPI, body: str = BODY
+) -> httpx.Response:
     transport = httpx.ASGITransport(app=app)
     async with (
         app.router.lifespan_context(app),
@@ -343,12 +346,15 @@ async def post_extract_through_lifespan(app: FastAPI) -> httpx.Response:
             transport=transport, base_url="http://ai-engine.test"
         ) as gateway,
     ):
-        return await gateway.post("/v1/extract", json=payload(), headers=HEADER)
+        return await gateway.post(
+            "/v1/extract", json=payload(body_text=body), headers=HEADER
+        )
 
 
 def configure_lifespan_reference_env(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, configure_refs: bool
 ) -> None:
+    monkeypatch.delenv("AI_ENGINE_DEV_REFERENCE_DATA", raising=False)
     if configure_refs:
         reference_file = tmp_path / "refs.json"
         write_reference_file(reference_file)
@@ -434,3 +440,89 @@ def test_lifespan_preserves_injected_extractor_without_reference_path(
 
     assert app.state.extractor is extractor
     assert not provider.requests
+
+
+def configure_dev_reference_env(
+    monkeypatch: pytest.MonkeyPatch, app_env: str | None
+) -> None:
+    monkeypatch.setenv("AI_ENGINE_DEV_REFERENCE_DATA", "true")
+    monkeypatch.setenv("AI_UC1_CLASSIFY_PRIMARY_MODEL", "")
+    monkeypatch.delenv("AI_ENGINE_REFERENCE_DATA_PATH", raising=False)
+    if app_env is None:
+        monkeypatch.delenv("APP_ENV", raising=False)
+    else:
+        monkeypatch.setenv("APP_ENV", app_env)
+
+
+def test_demo_dev_reference_data_enables_fixed_synthetic_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = good_transport()
+    patch_openrouter_factory(monkeypatch, provider)
+    configure_dev_reference_env(monkeypatch, "demo")
+    app = create_app(TOKEN)
+
+    response = asyncio.run(post_extract_through_lifespan(app))
+
+    assert response.status_code == 200
+    assert response.json()["reference_dataset_version"] == "dev-synthetic-v1"
+
+
+async def assert_lifespan_reference_value_error(app: FastAPI) -> None:
+    with pytest.raises(ValueError, match="AI_ENGINE_DEV_REFERENCE_DATA=true"):
+        async with app.router.lifespan_context(app):
+            pass
+
+
+@pytest.mark.parametrize(
+    ("app_env", "with_path"), [("production", False), (None, False), ("demo", True)]
+)
+def test_dev_reference_data_requires_demo_and_no_explicit_path(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    app_env: str | None,
+    with_path: bool,
+) -> None:
+    provider = good_transport()
+    patch_openrouter_factory(monkeypatch, provider)
+    configure_dev_reference_env(monkeypatch, app_env)
+    if with_path:
+        reference_file = tmp_path / "refs.json"
+        write_reference_file(reference_file)
+        monkeypatch.setenv("AI_ENGINE_REFERENCE_DATA_PATH", str(reference_file))
+    app = create_app(TOKEN)
+
+    asyncio.run(assert_lifespan_reference_value_error(app))
+
+
+def test_unset_dev_reference_data_stays_unavailable_in_demo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = good_transport()
+    patch_openrouter_factory(monkeypatch, provider)
+    monkeypatch.delenv("AI_ENGINE_DEV_REFERENCE_DATA", raising=False)
+    monkeypatch.setenv("APP_ENV", "demo")
+    monkeypatch.setenv("AI_UC1_CLASSIFY_PRIMARY_MODEL", "")
+    monkeypatch.delenv("AI_ENGINE_REFERENCE_DATA_PATH", raising=False)
+    app = create_app(TOKEN)
+
+    response = asyncio.run(post_extract_through_lifespan(app))
+
+    assert response.status_code == 503
+    assert not provider.requests
+
+
+def test_dev_reference_data_rejects_arbitrary_route_codes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unknown_body = BODY.replace("NLRTM", "AEBCD")
+    provider = good_transport(chat_body=chat_with_only_unknown_origin())
+    patch_openrouter_factory(monkeypatch, provider)
+    configure_dev_reference_env(monkeypatch, "demo")
+    app = create_app(TOKEN)
+
+    response = asyncio.run(post_extract_through_lifespan(app, unknown_body))
+
+    assert response.status_code == 502
+    assert len(provider.chat_requests) == 1
+    assert not provider.decisions_requests

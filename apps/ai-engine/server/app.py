@@ -42,6 +42,7 @@ from connectors.openrouter.inbox_classifier import (
 from connectors.openrouter.rfq_candidates import EXTRACTION_MODEL
 from server.extraction import (
     AUDITOR_MODEL,
+    DevReferenceData,
     ExtractionResult,
     ExtractRequest,
     ReferenceData,
@@ -216,16 +217,32 @@ def create_app(
     return app
 
 
-def _extractor_from_env(client: OpenRouterClient) -> RFQExtraction | None:
+def _load_reference_data() -> ReferenceData | DevReferenceData | None:
     path = os.getenv("AI_ENGINE_REFERENCE_DATA_PATH", "").strip()
+    if os.getenv("AI_ENGINE_DEV_REFERENCE_DATA") == "true":
+        if os.getenv("APP_ENV") != "demo" or path:
+            raise ValueError(
+                "AI_ENGINE_DEV_REFERENCE_DATA=true requires APP_ENV=demo "
+                "and no AI_ENGINE_REFERENCE_DATA_PATH"
+            )
+        return DevReferenceData(
+            locodes=frozenset({"NLRTM", "BRSSZ", "DEHAM"}),
+            ncm=frozenset({"87089990"}),
+        )
     if not path:
         return None
     try:
-        refs = ReferenceData.model_validate_json(Path(path).read_bytes())
+        return ReferenceData.model_validate_json(Path(path).read_bytes())
     except (OSError, ValidationError):
         raise ValueError(
             "invalid AI_ENGINE_REFERENCE_DATA_PATH or reference dataset"
         ) from None
+
+
+def _extractor_from_env(client: OpenRouterClient) -> RFQExtraction | None:
+    refs = _load_reference_data()
+    if refs is None:
+        return None
     return RFQExtraction(
         client,
         refs,
