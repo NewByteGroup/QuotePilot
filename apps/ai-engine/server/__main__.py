@@ -16,7 +16,13 @@ from uvicorn.config import LOGGING_CONFIG
 
 
 def request_log_config() -> dict[str, Any]:
-    """Return uvicorn logging config with bare-JSON request logs."""
+    """Return uvicorn logging config with bare-JSON request logs.
+
+    Example:
+        >>> uvicorn.run(
+        ...     "server.app:build_app", factory=True, log_config=request_log_config()
+        ... )
+    """
     config = deepcopy(LOGGING_CONFIG)
     config["formatters"]["quotepilot_json"] = {"format": "%(message)s"}
     config["handlers"]["quotepilot_json"] = {
@@ -32,12 +38,16 @@ def request_log_config() -> dict[str, Any]:
     return config
 
 
+def _local_port() -> int:
+    return int(os.getenv("PORT", "").strip() or "8000")
+
+
 if __name__ == "__main__":
     uvicorn.run(
         "server.app:build_app",
         factory=True,
         host="127.0.0.1",
-        port=int(os.getenv("PORT", "8000")),
+        port=_local_port(),
         access_log=False,
         log_config=request_log_config(),
     )
