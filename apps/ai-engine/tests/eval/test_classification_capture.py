@@ -1,10 +1,12 @@
 import json
 import sys
+from dataclasses import replace
 
 import httpx
 import pytest
 
 from connectors.openrouter import OpenRouterClient
+from tests.eval import classification_capture
 from tests.eval.classification_capture import _main
 from tests.eval.extraction_scoring import CORPUS, load_corpus, parse_predictions
 from tests.helpers import FakeOpenRouterTransport, fixture_text
@@ -66,6 +68,28 @@ class FailSecondDecisionTransport(FakeOpenRouterTransport):
         if self.decisions_requests:
             self.decisions_status = 401
         return await super().handle_async_request(request)
+
+
+@pytest.mark.parametrize("invalid", ["too_many", "bad_headers"])
+def test_bad_corpus_fails_before_provider_requests(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], invalid: str
+) -> None:
+    rows = load_corpus(CORPUS)
+    if invalid == "too_many":
+        rows.append(rows[0])
+    else:
+        rows[-1] = replace(rows[-1], body="Missing headers")
+    transport = FakeOpenRouterTransport()
+    _configure_cli(monkeypatch, transport)
+    monkeypatch.setattr(classification_capture, "load_corpus", lambda _: rows)
+    with pytest.raises(SystemExit) as error:
+        _main()
+    assert error.value.code == 1
+    result = capsys.readouterr()
+    expected = "corpus has 6 cases" if invalid == "too_many" else "Subject header"
+    assert expected in result.err
+    assert result.out == ""
+    assert not transport.decisions_requests
 
 
 def _configure_cli(

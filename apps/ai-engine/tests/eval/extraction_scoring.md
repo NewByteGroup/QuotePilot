@@ -14,10 +14,13 @@ predictions="$(mktemp)" &&
 
 The capture requires `--live`, makes at most five sequential OpenRouter calls
 using the default Jev model, and may incur charges. It does not call a hosted
-QuotePilot service. It emits no JSON if a call fails. Do not replace the
-checked-in fixtures with actual customer emails. The capture includes only
-routing predictions: read `routing_correct` out of `cases` and ignore the
-extraction counters until actual extraction output has been added.
+QuotePilot service. It rejects a corpus larger than five before sending any
+requests rather than silently dropping cases that the scorer expects. Each
+file must contain a `Subject:` header followed by a blank line and the body.
+Missing `From:` headers use a synthetic default; this corpus does not test
+sender sensitivity. The command emits no JSON if a call fails. Do not replace
+the checked-in fixtures with actual customer emails. For a routing-only run,
+use `routing_correct / cases` and ignore the extraction counters.
 
 ## Score saved routing and extraction outputs
 

@@ -17,7 +17,12 @@ from connectors.openrouter.inbox_classifier import (
 from tests.eval.extraction_scoring import CORPUS, Example, load_corpus
 
 _MAX_CALLS = 5
+# Match the classify wire contract's UTF-8 body cap.
 _BODY_BYTES = 16 * 1024
+
+
+class CaptureInputError(ValueError):
+    """An invalid corpus with a diagnostic that omits message content."""
 
 
 class Prediction(TypedDict):
@@ -26,12 +31,14 @@ class Prediction(TypedDict):
 
 def _request(example: Example) -> ClassifyRequest:
     headers, separator, body = example.body.partition("\n\n")
-    if not separator or not headers.startswith(("Subject:", "From:")):
-        headers, body = "", example.body
     values = dict(line.split(": ", 1) for line in headers.splitlines() if ": " in line)
+    if not separator or not values.get("Subject", "").strip():
+        raise CaptureInputError(
+            "expected a Subject header and a blank line before each body"
+        )
     return ClassifyRequest(
         correlation_id=uuid5(NAMESPACE_URL, example.gold.email),
-        subject=values.get("Subject", ""),
+        subject=values["Subject"],
         sender=values.get("From", "shipper@example.invalid"),
         body_text=body.encode("utf-8")[:_BODY_BYTES].decode("utf-8", errors="ignore"),
         attachment_metas=(),
@@ -42,10 +49,13 @@ async def capture(
     rows: list[Example], classifier: InboxClassifier
 ) -> dict[str, Prediction]:
     """Return scorer-ready predictions, e.g. ``await capture(rows, classifier)``."""
-    if not 1 <= len(rows) <= _MAX_CALLS or len({r.gold.email for r in rows}) != len(
-        rows
-    ):
-        raise ValueError("capture requires one to five unique synthetic cases")
+    if not 1 <= len(rows) <= _MAX_CALLS:
+        raise CaptureInputError(
+            f"corpus has {len(rows)} cases; expected 1 to {_MAX_CALLS} "
+            "within the live request cap"
+        )
+    if len({row.gold.email for row in rows}) != len(rows):
+        raise CaptureInputError(f"expected {len(rows)} unique corpus case IDs")
     requests = [(row.gold.email, _request(row)) for row in rows]
     return {
         email: {"classification": await classifier.classify(request)}
@@ -69,7 +79,8 @@ def _main() -> int:
     try:
         result = asyncio.run(_live(load_corpus(CORPUS)))
     except (OSError, OpenRouterError, ValueError) as exc:
-        parser.exit(1, f"Capture failed ({type(exc).__name__}); no output emitted.\n")
+        detail = str(exc) if isinstance(exc, CaptureInputError) else type(exc).__name__
+        parser.exit(1, f"Capture failed ({detail}); no output emitted.\n")
     output = {
         email: {"classification": row["classification"].model_dump(mode="json")}
         for email, row in result.items()
