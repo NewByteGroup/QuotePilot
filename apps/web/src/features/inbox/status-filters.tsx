@@ -1,14 +1,14 @@
-import type { Schemas } from '@/api/client'
+import type { CoreSchemas } from '@/api/client'
 import { cn } from '@/lib/utils'
 
 import { statusLabel } from './format'
 
-export type StatusFilter = Schemas['QuoteStatus'] | 'all'
+export type StatusFilter = CoreSchemas['InboxQuoteStatus'] | 'all'
 
 const ORDER: StatusFilter[] = ['all', 'processing', 'awaiting_review', 'ready_to_send', 'sent']
 
 type StatusFiltersProps = {
-  counts: Schemas['InboxStatusCounts']
+  counts: CoreSchemas['InboxStatusCounts']
   value: StatusFilter
   onChange: (value: StatusFilter) => void
 }

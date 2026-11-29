@@ -1,4 +1,4 @@
-import type { Schemas } from '@/api/client'
+import type { CoreSchemas } from '@/api/client'
 import { Card, CardContent } from '@/components/ui/card'
 
 import { minutesUntil } from './format'
@@ -28,7 +28,13 @@ function SummaryCard({
   )
 }
 
-export function SummaryCards({ summary, now }: { summary: Schemas['InboxSummary']; now: Date }) {
+export function SummaryCards({
+  summary,
+  now,
+}: {
+  summary: CoreSchemas['InboxSummary']
+  now: Date
+}) {
   const delta = summary.receivedToday - summary.receivedYesterday
   const urgent = summary.mostUrgentSlaRisk
   return (

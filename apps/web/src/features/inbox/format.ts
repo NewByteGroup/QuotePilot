@@ -1,31 +1,31 @@
-import type { Schemas } from '@/api/client'
+import type { CoreSchemas } from '@/api/client'
 
 const MINUTE_MS = 60_000
 const LOCALE = 'pt-BR'
 
-const STATUS_LABELS: Record<Schemas['QuoteStatus'], string> = {
+const STATUS_LABELS: Record<CoreSchemas['InboxQuoteStatus'], string> = {
   processing: 'Processando',
   awaiting_review: 'Aguardando revisão',
   ready_to_send: 'Pronto para 1-clique',
   sent: 'Enviado',
 }
 
-const EQUIPMENT_LABELS: Record<Schemas['Equipment'], string> = {
+const EQUIPMENT_LABELS: Record<CoreSchemas['Equipment'], string> = {
   fcl_20dv: 'FCL 20DV',
   fcl_40hc: 'FCL 40HC',
   lcl: 'LCL',
   air: 'Aéreo',
 }
 
-export function statusLabel(status: Schemas['QuoteStatus']): string {
+export function statusLabel(status: CoreSchemas['InboxQuoteStatus']): string {
   return STATUS_LABELS[status]
 }
 
-export function equipmentLabel(equipment: Schemas['Equipment']): string {
+export function equipmentLabel(equipment: CoreSchemas['Equipment']): string {
   return EQUIPMENT_LABELS[equipment]
 }
 
-export function formatMoney(money: Schemas['Money']): string {
+export function formatMoney(money: CoreSchemas['Money']): string {
   return new Intl.NumberFormat(LOCALE, {
     style: 'currency',
     currency: money.currency,
