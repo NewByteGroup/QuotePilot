@@ -54,11 +54,15 @@ def _error(status: int, code: str) -> JSONResponse:
     return JSONResponse({"error": code}, status_code=status)
 
 
-def _authorized(request: Request, expected: bytes) -> bool:
+def _authorized(request: Request, expected: tuple[bytes, ...]) -> bool:
     headers = request.headers.getlist(_SERVICE_HEADER)
-    return len(headers) == 1 and hmac.compare_digest(
-        headers[0].encode("latin-1"), expected
-    )
+    if len(headers) != 1:
+        return False
+    supplied = headers[0].encode("latin-1")
+    matched = False
+    for token in expected:
+        matched |= hmac.compare_digest(supplied, token)
+    return matched
 
 
 def _get_classifier(request: Request) -> InboxClassifier:
@@ -84,23 +88,30 @@ async def _call_classifier(
         return _error(503, "classification_unavailable")
 
 
-def _check_token(service_token: str) -> bytes:
+def _check_token(service_token: str, name: str) -> bytes:
     if not service_token or any(not 33 <= ord(char) <= 126 for char in service_token):
-        raise ValueError(
-            "AI_ENGINE_SERVICE_TOKEN must contain nonempty visible ASCII without spaces"
-        )
+        raise ValueError(f"{name} must contain nonempty visible ASCII without spaces")
     return service_token.encode("ascii")
 
 
 def create_app(
-    service_token: str, *, classifier: InboxClassifier | None = None
+    service_token: str,
+    *,
+    previous_service_token: str | None = None,
+    classifier: InboxClassifier | None = None,
 ) -> FastAPI:
     """Build the private classify host.
 
     Example:
         >>> app = create_app(token, classifier=adapter)
     """
-    expected = _check_token(service_token)
+    expected: tuple[bytes, ...] = (
+        _check_token(service_token, "AI_ENGINE_SERVICE_TOKEN"),
+    )
+    if previous_service_token is not None:
+        expected += (
+            _check_token(previous_service_token, "AI_ENGINE_PREVIOUS_SERVICE_TOKEN"),
+        )
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=_lifespan)
     app.state.classifier = classifier
     _mount_classify(app, expected)
@@ -121,7 +132,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.classifier = None
 
 
-def _mount_classify(app: FastAPI, expected: bytes) -> None:
+def _mount_classify(app: FastAPI, expected: tuple[bytes, ...]) -> None:
     @app.post("/v1/classify", response_model=Classification)
     async def classify(request: Request) -> Classification | JSONResponse:
         if not _authorized(request, expected):
@@ -137,4 +148,7 @@ def _mount_classify(app: FastAPI, expected: bytes) -> None:
 
 def build_app() -> FastAPI:
     """Build from process configuration: ``uvicorn server.app:build_app --factory``."""
-    return create_app(os.getenv("AI_ENGINE_SERVICE_TOKEN", ""))
+    return create_app(
+        os.getenv("AI_ENGINE_SERVICE_TOKEN", ""),
+        previous_service_token=os.getenv("AI_ENGINE_PREVIOUS_SERVICE_TOKEN") or None,
+    )

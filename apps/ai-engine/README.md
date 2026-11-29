@@ -39,6 +39,9 @@ Required exported environment variables:
 - `OPENROUTER_API_KEY` — provider credential used by the application lifespan.
 
 Optional: `AI_UC1_CLASSIFY_PRIMARY_MODEL` (defaults to `typesafe/jev-1.14`).
+For key rotation (ADR-005), configure `AI_ENGINE_PREVIOUS_SERVICE_TOKEN`
+on the ai-engine temporarily. Both keys are accepted until core-api is using
+the new key and the previous key can be removed.
 
 Local startup:
 

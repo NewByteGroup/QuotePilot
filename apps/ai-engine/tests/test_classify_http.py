@@ -52,9 +52,14 @@ async def post_with_provider(
     content: bytes | AsyncIterator[bytes] | None = None,
     json_body: object | None = None,
     headers: dict[str, str] | list[tuple[str, str]] | None = None,
+    previous_token: str | None = None,
 ) -> httpx.Response:
     async with OpenRouterClient("test-key", transport=provider) as client:
-        app = create_app(SERVICE_TOKEN, classifier=InboxClassifier(client))
+        app = create_app(
+            SERVICE_TOKEN,
+            previous_service_token=previous_token,
+            classifier=InboxClassifier(client),
+        )
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://ai-engine.test"
@@ -117,6 +122,21 @@ def test_missing_wrong_or_duplicate_service_key_is_unauthorized(case: str) -> No
 
     assert_error(response, 401, "unauthorized")
     assert not provider.decisions_requests
+
+
+@pytest.mark.parametrize("token", [SERVICE_TOKEN, "previous-token"])
+def test_classify_accepts_both_tokens_during_rotation(token: str) -> None:
+    provider = good_transport()
+    response = asyncio.run(
+        post_with_provider(
+            provider,
+            json_body=request_payload(),
+            headers={SERVICE_HEADER: token},
+            previous_token="previous-token",
+        )
+    )
+    assert response.status_code == 200
+    assert len(provider.decisions_requests) == 1
 
 
 def test_malformed_json_is_rejected_without_reflecting_input() -> None:
