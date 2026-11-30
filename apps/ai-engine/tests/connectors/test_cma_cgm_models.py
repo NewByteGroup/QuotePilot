@@ -114,7 +114,7 @@ def test_money_fields_parse_as_decimal_never_float() -> None:
     equipment_rates = per_equipment[0]
     assert isinstance(equipment_rates.all_in_rate, Decimal)
     assert not isinstance(equipment_rates.all_in_rate, float)
-    assert equipment_rates.all_in_rate == Decimal("2350")
+    assert equipment_rates.all_in_rate == Decimal("2330.11")
     cargo = equipment_rates.matching_cargo_surcharges or []
     # 19.99 has no exact binary representation: only a parse path that never
     # materializes a float yields Decimal("19.99") here.

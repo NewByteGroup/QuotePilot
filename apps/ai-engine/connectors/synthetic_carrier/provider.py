@@ -1,12 +1,15 @@
 """Deterministic offline carrier-offer provider for connector integration tests.
 
 ``SyntheticCarrierProvider`` performs no network, storage, credential, or
-environment access. It selects charge values from fixed literal USD catalogs:
-SHA-256 only chooses deterministic catalog indexes from the versioned
-``synthetic-fcl-v2`` lane seed. Quantity affects only the offer reference.
-No monetary arithmetic happens here; quote math belongs to the Go pricing
-engine. Golden fixtures under ``tests/fixtures/synthetic_carrier/old/`` pin
-the resulting wire representation.
+environment access. It satisfies the shared ``CarrierOfferProvider`` seam:
+``search`` takes the wire ``CarrierOfferSearchRequest`` and narrows it to
+the connector-local model before any catalog use. It selects charge values
+from fixed literal USD catalogs: SHA-256 only chooses deterministic catalog
+indexes from the versioned ``synthetic-fcl-v2`` lane seed. Quantity affects
+only the offer reference. No monetary arithmetic happens here; quote math
+belongs to the Go pricing engine. Golden fixtures under
+``tests/fixtures/synthetic_carrier/old/`` pin the resulting wire
+representation.
 """
 
 from __future__ import annotations
@@ -14,8 +17,13 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from hashlib import sha256
-from typing import Protocol
 
+from connectors.carrier_offers import (
+    CarrierOfferProvider,
+)
+from connectors.carrier_offers import (
+    CarrierOfferSearchRequest as WireRequest,
+)
 from connectors.synthetic_carrier.models import (
     SYNTHETIC_VALIDITY_DAYS,
     CarrierOffer,
@@ -62,24 +70,14 @@ class UnsupportedLaneError(ValueError):
     """The request is outside eligible Brazil-to-foreign FCL lanes."""
 
 
-class CarrierOfferProvider(Protocol):
-    """Async structural seam every carrier offer provider must satisfy."""
-
-    async def search(
-        self, request: CarrierOfferSearchRequest
-    ) -> CarrierOfferSearchResponse:
-        """Return one wire-shaped offer result for a validated request."""
-        ...
-
-
-class SyntheticCarrierProvider:
+class SyntheticCarrierProvider(CarrierOfferProvider):
     """Offline deterministic provider for synthetic Brazil-foreign FCL lanes.
 
     The caller must supply the maritime-port catalog explicitly. There is no
     hidden origin-data lookup, live fallback, or arbitrary-port fallback.
 
     Example:
-        ``await SyntheticCarrierProvider(ports).search(request)``
+        ``provider = SyntheticCarrierProvider(frozenset({"BRSSZ", "DEHAM"}))``
     """
 
     def __init__(self, maritime_ports: frozenset[str]) -> None:
@@ -87,13 +85,22 @@ class SyntheticCarrierProvider:
             raise ValueError("maritime_ports must contain supported UN/LOCODEs")
         self._maritime_ports = frozenset(maritime_ports)
 
-    async def search(
-        self, request: CarrierOfferSearchRequest
-    ) -> CarrierOfferSearchResponse:
-        """Return a reproducible synthetic offer or raise ``UnsupportedLaneError``."""
-        self._validate_lane(request.origin_locode, request.dest_locode)
-        rate_key = _rate_key(request)
-        return _build_response(request, rate_key)
+    async def search(self, request: WireRequest) -> CarrierOfferSearchResponse:
+        """Return a reproducible synthetic offer for a supported request.
+
+        The shared wire request is revalidated against the connector-local
+        narrowed model before catalog use, so out-of-catalog equipment,
+        quantity or dates raise ``ValidationError`` instead of reaching a
+        catalog lookup. Unsupported port pairs raise
+        ``UnsupportedLaneError``.
+
+        Example:
+            ``response = await provider.search(wire_request)``
+        """
+        narrowed = _narrow_request(request)
+        self._validate_lane(narrowed.origin_locode, narrowed.dest_locode)
+        rate_key = _rate_key(narrowed)
+        return _build_response(narrowed, rate_key)
 
     def _validate_lane(self, origin: str, dest: str) -> None:
         if origin not in self._maritime_ports or dest not in self._maritime_ports:
@@ -104,6 +111,11 @@ class SyntheticCarrierProvider:
             raise UnsupportedLaneError(
                 f"{origin}->{dest}: expected exactly one Brazilian port"
             )
+
+
+def _narrow_request(request: WireRequest) -> CarrierOfferSearchRequest:
+    """Revalidate the shared wire request against the synthetic catalog."""
+    return CarrierOfferSearchRequest.model_validate(request, from_attributes=True)
 
 
 def _rate_key(request: CarrierOfferSearchRequest) -> str:
