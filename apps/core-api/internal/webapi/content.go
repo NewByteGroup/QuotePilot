@@ -216,16 +216,21 @@ type attachmentContentResponse struct {
 }
 
 // VisitGetRfqAttachmentContentResponse writes the inline preview: the
-// validated stored MIME type, the RFC 6266/5987 disposition and the
-// sandboxed content policy — the bytes are attacker-controlled and inline
-// HTML or SVG would otherwise execute script in the core-api origin,
-// where the session cookies are first-party; sandbox forces a unique
-// origin with scripting off while leaving PDFs and images untouched
-// (their rendering is not an HTML document).
+// validated stored MIME type, the RFC 6266/5987 disposition and — only
+// when the served type is a browser-active document — the sandboxed
+// content policy. The bytes are attacker-controlled and inline markup
+// would otherwise execute script in the core-api origin, where the
+// session cookies are first-party; sandbox forces a unique origin with
+// scripting off and default-src 'none' denies every subresource load.
+// Passive types (PDFs, images, plain text, the octet-stream fallback)
+// carry no CSP — they render no HTML document, and a blanket sandbox
+// breaks inline PDF viewing in some browser PDF viewers.
 func (r attachmentContentResponse) VisitGetRfqAttachmentContentResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", r.contentType)
 	w.Header().Set("Content-Disposition", contentDispositionInline(r.filename))
-	w.Header().Set("Content-Security-Policy", "sandbox")
+	if activeDocumentContentType(r.contentType) {
+		w.Header().Set("Content-Security-Policy", activeDocumentCSP)
+	}
 	w.Header().Set("Cache-Control", binaryCacheControl)
 	w.Header().Set("X-Content-Type-Options", binaryNoSniff)
 	if len(r.body) != 0 {
@@ -264,6 +269,34 @@ func asciiOnly(s string) bool {
 		}
 	}
 	return true
+}
+
+// activeDocumentCSP is the content policy served on browser-active
+// document types only: sandbox forces a unique origin with scripting
+// off, default-src 'none' denies every subresource load the markup could
+// request.
+const activeDocumentCSP = "sandbox; default-src 'none'"
+
+// activeDocumentContentType reports whether a validated served
+// Content-Type is a browser-active document — one an inline preview can
+// execute script from: HTML, XHTML and the whole XML family (text/xml,
+// application/xml and every +xml suffix type, SVG included). The media
+// type alone decides: parameters are ignored and the comparison is
+// case-insensitive per RFC 2045. A value ParseMediaType cannot parse
+// reads as passive — safeContentType already guarantees a parseable
+// input, so this is belt-and-braces.
+func activeDocumentContentType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	mediaType = strings.ToLower(mediaType)
+	switch mediaType {
+	case "text/html", "image/svg+xml", "application/xhtml+xml",
+		"text/xml", "application/xml":
+		return true
+	}
+	return strings.HasSuffix(mediaType, "+xml")
 }
 
 // contentDispositionInline builds the inline Content-Disposition for a

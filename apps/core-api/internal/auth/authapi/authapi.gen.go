@@ -557,8 +557,10 @@ type EmailAttachment struct {
 
 	// MimeType The MIME type the inbound mail declared; null when the mail
 	// carried none. It is attacker-controlled metadata, never
-	// verified against the bytes — the content endpoint serves it
-	// verbatim, with `application/octet-stream` as the null fallback.
+	// verified against the bytes — the content endpoint validates
+	// it before it reaches a header, with `application/octet-stream`
+	// as the fallback when it is null, empty, unparseable or
+	// header-unsafe.
 	MimeType  *string `json:"mimeType"`
 	SizeBytes int     `json:"sizeBytes"`
 }

@@ -84,3 +84,32 @@ func TestSafeContentType(t *testing.T) {
 		})
 	}
 }
+
+func TestActiveDocumentContentType(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		contentType string
+		want        bool
+	}{
+		{"html is active", "text/html", true},
+		{"html is case-insensitive", "Text/HTML", true},
+		{"html with parameters is active", "text/html; charset=utf-8", true},
+		{"svg is active", "image/svg+xml", true},
+		{"xhtml is active", "application/xhtml+xml", true},
+		{"text xml is active", "text/xml", true},
+		{"application xml is active", "application/xml", true},
+		{"any +xml suffix is active", "application/atom+xml", true},
+		{"+xml suffix is case-insensitive", "Application/Atom+XML", true},
+		{"+xml suffix ignores parameters", "application/rss+xml; charset=utf-8", true},
+		{"pdf is passive", "application/pdf", false},
+		{"png is passive", "image/png", false},
+		{"plain text is passive", "text/plain", false},
+		{"plain text with parameters is passive", "text/plain; charset=utf-8", false},
+		{"octet-stream fallback is passive", "application/octet-stream", false},
+		{"unparseable reads passive", "not a mime type at all ;;", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, activeDocumentContentType(tc.contentType))
+		})
+	}
+}

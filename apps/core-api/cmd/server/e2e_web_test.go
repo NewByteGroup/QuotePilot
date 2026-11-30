@@ -409,8 +409,8 @@ func (r *e2eRig) e2eAssertAttachmentContent(t *testing.T, c *http.Client, org, r
 	assert.Equal(t, []byte("pdf-ish"), body)
 	assert.Equal(t, "application/pdf", resp.Header.Get("Content-Type"))
 	assert.Equal(t, `inline; filename="spec.pdf"`, resp.Header.Get("Content-Disposition"))
-	assert.Equal(t, "sandbox", resp.Header.Get("Content-Security-Policy"),
-		"attacker-controlled inline bytes must never execute script in the core-api origin")
+	assert.Empty(t, resp.Header.Get("Content-Security-Policy"),
+		"a PDF is a passive type — a blanket sandbox would break inline rendering in some browser PDF viewers")
 	assert.Equal(t, "private, no-store", resp.Header.Get("Cache-Control"))
 	assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
 }

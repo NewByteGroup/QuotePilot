@@ -154,13 +154,14 @@ export interface paths {
          *     reads the row's `storage_key` and copies the object onto the
          *     response, so the web client never touches storage and no storage
          *     credential or signed URL ever crosses the wire. The served
-         *     `Content-Type` is the attachment's stored `mime_type` verbatim —
+         *     `Content-Type` is the attachment's stored `mime_type` —
          *     attacker-controlled metadata the mail declared, never verified
-         *     against the bytes — with `application/octet-stream` as the
-         *     fallback when the column is NULL (the contract can only name the
-         *     fallback). `Content-Disposition` is `inline` with the original
-         *     filename, RFC 6266/5987-encoded so a hostile or non-ASCII
-         *     filename cannot break header quoting.
+         *     against the bytes — validated before it reaches the header, with
+         *     `application/octet-stream` as the fallback when the column is
+         *     NULL, empty, unparseable or header-unsafe (the contract can only
+         *     name the fallback). `Content-Disposition` is `inline` with the
+         *     original filename, RFC 6266/5987-encoded so a hostile or
+         *     non-ASCII filename cannot break header quoting.
          *
          *     The uniform 404 covers every miss indistinguishably: an unknown
          *     or other-tenant RFQ id, an unknown or other-tenant attachment id,
@@ -620,8 +621,10 @@ export interface components {
             /**
              * @description The MIME type the inbound mail declared; null when the mail
              *     carried none. It is attacker-controlled metadata, never
-             *     verified against the bytes — the content endpoint serves it
-             *     verbatim, with `application/octet-stream` as the null fallback.
+             *     verified against the bytes — the content endpoint validates
+             *     it before it reaches a header, with `application/octet-stream`
+             *     as the fallback when it is null, empty, unparseable or
+             *     header-unsafe.
              */
             mimeType: string | null;
             sizeBytes: number;
@@ -1128,8 +1131,9 @@ export interface operations {
         responses: {
             /**
              * @description The attachment bytes, streamed from object storage under the
-             *     stored `mime_type` (`application/octet-stream` when the row
-             *     carries none).
+             *     validated stored `mime_type` (`application/octet-stream` when
+             *     the row carries none or the stored value cannot safely reach
+             *     a header).
              */
             200: {
                 headers: {
@@ -1139,7 +1143,7 @@ export interface operations {
                     "Cache-Control"?: string;
                     /** @description `nosniff` — the stored mime type is authoritative; the browser must not second-guess it into something scriptable. */
                     "X-Content-Type-Options"?: string;
-                    /** @description `sandbox` — inline HTML/SVG must never execute script in the core-api origin where the session cookies are first-party. */
+                    /** @description `sandbox; default-src 'none'` — emitted only when the served `Content-Type` is a browser-active document type (`text/html`, `image/svg+xml`, `application/xhtml+xml`, `text/xml`, `application/xml` or any `+xml` suffix type): inline markup must never execute script in the core-api origin where the session cookies are first-party. Passive types (PDF, images, plain text, the octet-stream fallback) omit the header. */
                     "Content-Security-Policy"?: string;
                     [name: string]: unknown;
                 };
