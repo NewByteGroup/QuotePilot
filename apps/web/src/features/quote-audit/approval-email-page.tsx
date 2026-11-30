@@ -129,7 +129,7 @@ export function ApprovalEmailPage() {
                 ) : null}
                 {pricing.fx ? (
                   <SummaryRow
-                    label="Câmbio aplicado"
+                    label="Câmbio da precificação original"
                     value={`${pricing.fx.label} ${formatDecimal(pricing.fx.rate)} (${pricing.fx.referenceLabel} ${formatDecimal(pricing.fx.referenceRate)})`}
                   />
                 ) : null}

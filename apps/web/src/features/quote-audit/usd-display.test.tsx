@@ -37,7 +37,7 @@ function usdWorkspaceFixture(withDisplay: boolean) {
             detail: 'THC',
             inferred: false,
             amount: { amount: '1400', currency: 'BRL' },
-            usdAmount: { amount: '280.00', currency: 'USD' },
+            usdAmount: withDisplay ? { amount: '280.00', currency: 'USD' } : null,
           },
         ],
       },
@@ -86,10 +86,10 @@ describe('USD quote display', () => {
 
     expect(await screen.findByText('Valores equivalentes em USD')).toBeInTheDocument()
     expect(screen.getByText(/US\$\s1\.600,00/)).toBeInTheDocument()
-    const fees = screen.getByRole('region', { name: 'Taxas locais' })
-    expect(within(fees).getByText('Terminal')).toBeInTheDocument()
-    expect(within(fees).getByText(/US\$\s280,00/)).toBeInTheDocument()
-    expect(within(fees).queryByText(/R\$\s1\.400,00/)).not.toBeInTheDocument()
+    const usdFees = screen.getByRole('region', { name: 'Taxas locais' })
+    expect(within(usdFees).getByText('Terminal')).toBeInTheDocument()
+    expect(within(usdFees).getByText(/US\$\s280,00/)).toBeInTheDocument()
+    expect(within(usdFees).queryByText(/R\$\s1\.400,00/)).not.toBeInTheDocument()
     expect(screen.getByText(/US\$\s1\.450,00/)).toBeInTheDocument()
     expect(screen.getByText(/US\$\s150,00/)).toBeInTheDocument()
     expect(screen.getByRole('list', { name: 'PTAX fixada para exibição' })).toHaveTextContent(
@@ -97,11 +97,13 @@ describe('USD quote display', () => {
     )
 
     await user.click(screen.getByRole('button', { name: 'Ver valores originais' }))
-    expect(within(fees).getByText(/R\$\s1\.400,00/)).toBeInTheDocument()
+    const originalFees = screen.getByRole('region', { name: 'Taxas locais' })
+    expect(within(originalFees).getByText(/R\$\s1\.400,00/)).toBeInTheDocument()
     expect(screen.getByText(/US\$\s1\.600,00/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('link', { name: 'Ver e-mail de aprovação' }))
     expect(await screen.findByText('Total da proposta em USD')).toBeInTheDocument()
+    expect(screen.getByText('Câmbio da precificação original')).toBeInTheDocument()
     expect(screen.getByText(/US\$\s1\.600,00/)).toBeInTheDocument()
     expect(screen.getByText('Margem líquida')).toBeInTheDocument()
     expect(screen.getByText(/US\$\s150,00/)).toBeInTheDocument()

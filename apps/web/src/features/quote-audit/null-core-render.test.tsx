@@ -76,7 +76,7 @@ describe('core nullable quote render regression', () => {
     expect(screen.getByRole('note', { name: 'Campos inferidos pelo agente' })).toHaveTextContent(
       'Synthetic inferred field: Synthetic inferred value',
     )
-    expect(screen.queryByText('Câmbio aplicado')).not.toBeInTheDocument()
+    expect(screen.queryByText('Câmbio da precificação original')).not.toBeInTheDocument()
     expect(screen.queryByText(/recalcula se o câmbio variar/)).not.toBeInTheDocument()
   })
 
