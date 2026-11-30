@@ -205,6 +205,9 @@ var badTariffCases = []struct {
 	}, "valid_from"},
 	{"zero valid_from", func(r *TariffCandidate) { r.ValidFrom = time.Time{} }, "valid_from"},
 	{"zero valid_until", func(r *TariffCandidate) { r.ValidUntil = time.Time{} }, "valid_until"},
+	{"unknown basis", func(r *TariffCandidate) { r.ChargeBasis = "PER_PALLET" }, "charge basis"},
+	{"empty basis", func(r *TariffCandidate) { r.ChargeBasis = "" }, "charge basis"},
+	{"unknown weight break", func(r *TariffCandidate) { r.WeightBreak = "+2000" }, "weight break"},
 }
 
 func TestValidate_RejectsBadTariffCandidates(t *testing.T) {
@@ -216,6 +219,20 @@ func TestValidate_RejectsBadTariffCandidates(t *testing.T) {
 			in.Tariffs = []TariffCandidate{row}
 			requireErr(t, in.validate(), tc.want)
 		})
+	}
+}
+
+// TestValidate_AcceptsTariffChargeBasisFields covers 0019's candidate
+// fields: a weight-broken PER_WM all-in row is a valid shape.
+func TestValidate_AcceptsTariffChargeBasisFields(t *testing.T) {
+	in := fobFCLInput()
+	row := tariffRow(testUUID1, testUUID2, "HAPAG", ChargeOceanFreight, "OCEAN_FREIGHT", "USD", "950.0000")
+	row.ChargeBasis = BasisPerWM
+	row.WeightBreak = "+500"
+	row.AllIn = true
+	in.Tariffs = []TariffCandidate{row}
+	if err := in.validate(); err != nil {
+		t.Fatalf("valid basis fields rejected: %v", err)
 	}
 }
 

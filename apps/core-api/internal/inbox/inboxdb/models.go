@@ -55,6 +55,50 @@ func (ns NullAppBatchStatus) Value() (driver.Value, error) {
 	return string(ns.AppBatchStatus), nil
 }
 
+type AppChargeBasis string
+
+const (
+	AppChargeBasisPERPROCESS   AppChargeBasis = "PER_PROCESS"
+	AppChargeBasisPERCONTAINER AppChargeBasis = "PER_CONTAINER"
+	AppChargeBasisPERWM        AppChargeBasis = "PER_WM"
+	AppChargeBasisPERKG        AppChargeBasis = "PER_KG"
+)
+
+func (e *AppChargeBasis) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = AppChargeBasis(s)
+	case string:
+		*e = AppChargeBasis(s)
+	default:
+		return fmt.Errorf("unsupported scan type for AppChargeBasis: %T", src)
+	}
+	return nil
+}
+
+type NullAppChargeBasis struct {
+	AppChargeBasis AppChargeBasis
+	Valid          bool // Valid is true if AppChargeBasis is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullAppChargeBasis) Scan(value interface{}) error {
+	if value == nil {
+		ns.AppChargeBasis, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.AppChargeBasis.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullAppChargeBasis) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.AppChargeBasis), nil
+}
+
 type AppChargeCategory string
 
 const (
@@ -373,6 +417,8 @@ const (
 	AppQuoteLineCategoryTERMINALSTORAGETHC AppQuoteLineCategory = "TERMINAL_STORAGE_THC"
 	AppQuoteLineCategoryCUSTOMSDISPATCH    AppQuoteLineCategory = "CUSTOMS_DISPATCH"
 	AppQuoteLineCategorySURCHARGE          AppQuoteLineCategory = "SURCHARGE"
+	AppQuoteLineCategoryINSURANCE          AppQuoteLineCategory = "INSURANCE"
+	AppQuoteLineCategoryDESTINATIONCHARGES AppQuoteLineCategory = "DESTINATION_CHARGES"
 )
 
 func (e *AppQuoteLineCategory) Scan(src interface{}) error {
@@ -773,6 +819,9 @@ type AppPrivateTariff struct {
 	EmbeddingModel    *string
 	IsRemoved         bool
 	CreatedAt         pgtype.Timestamptz
+	ChargeBasis       AppChargeBasis
+	WeightBreak       *string
+	AllIn             bool
 }
 
 type AppPrivateTariffBatch struct {
