@@ -41,7 +41,7 @@ type Endpoints struct {
 // NewEndpoints binds the delegate. Production passes the tenant runner
 // and the River client:
 //
-//	endpoints.Approver = quotes.NewEndpoints(db, riverClient)
+//	endpoints.Quotes = quotes.NewEndpoints(db, riverClient)
 func NewEndpoints(runner tenantdb.TenantRunner, inserter jobs.JobInserter) *Endpoints {
 	return &Endpoints{runner: runner, inserter: inserter}
 }
@@ -76,6 +76,7 @@ const (
 	kindNotFound
 	kindSuperseded
 	kindNegativeMargin
+	kindRejectedVersion
 )
 
 // approveOutcome carries the decision plus the stored stamp the 200 body
@@ -89,7 +90,9 @@ type approveOutcome struct {
 }
 
 // quoteRow is the slice of app.quotes the decision reads — locked FOR
-// UPDATE so a concurrent approve/expire cannot interleave.
+// UPDATE so a concurrent approve/reject cannot interleave. The rejected_*
+// pair rides along because both actions read them: approve must refuse a
+// REJECTED version outright, and reject's idempotent no-op returns them.
 type quoteRow struct {
 	id          uuid.UUID
 	status      string
@@ -97,6 +100,8 @@ type quoteRow struct {
 	version     int
 	approvedAt  *time.Time
 	approvedBy  *uuid.UUID
+	rejectedAt  *time.Time
+	rejectedBy  *uuid.UUID
 	pricingJSON []byte
 }
 
@@ -118,10 +123,16 @@ func (e *Endpoints) approve(
 		}
 		// Refusal order per spec Approval: a retired version is refused
 		// before the approval check — a superseded version that was once
-		// approved must still 409, not no-op.
+		// approved must still 409, not no-op. REJECTED joins the retired
+		// set (migration 0021): the analyst's refusal is terminal, so a
+		// rejected version can never be approved back to life — only a
+		// new DRAFT version moves the customer forward.
 		switch {
 		case q.status == statusSuperseded:
 			out = approveOutcome{kind: kindSuperseded}
+			return nil
+		case q.status == statusRejected:
+			out = approveOutcome{kind: kindRejectedVersion}
 			return nil
 		case q.approvedAt != nil || q.status == statusApprovedSent:
 			// The no-op: already stamped, or already sent (which implies
@@ -161,10 +172,12 @@ func lockQuote(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) (quoteRow, boo
 	var q quoteRow
 	err := tx.QueryRow(ctx, `
 		SELECT id, status::text, quote_number, version,
-		       approved_at, approved_by_user_id, pricing_result_json
+		       approved_at, approved_by_user_id,
+		       rejected_at, rejected_by_user_id, pricing_result_json
 		FROM app.quotes WHERE id = $1 FOR UPDATE`, quoteID).
 		Scan(&q.id, &q.status, &q.quoteNumber, &q.version,
-			&q.approvedAt, &q.approvedBy, &q.pricingJSON)
+			&q.approvedAt, &q.approvedBy,
+			&q.rejectedAt, &q.rejectedBy, &q.pricingJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return quoteRow{}, false, nil
 	}
@@ -262,6 +275,10 @@ func (o approveOutcome) response(quoteID uuid.UUID) authapi.ApproveQuoteResponse
 	case kindSuperseded:
 		return authapi.ApproveQuote409JSONResponse{
 			ConflictJSONResponse: authapi.ConflictJSONResponse(authapi.NewError(authapi.ErrorCodeQuoteSuperseded)),
+		}
+	case kindRejectedVersion:
+		return authapi.ApproveQuote409JSONResponse{
+			ConflictJSONResponse: authapi.ConflictJSONResponse(authapi.NewError(authapi.ErrorCodeQuoteNotDraft)),
 		}
 	case kindNegativeMargin:
 		return authapi.ApproveQuote409JSONResponse{

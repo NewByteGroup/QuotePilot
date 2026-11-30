@@ -12,7 +12,7 @@ import (
 // /v1/session/organization, GET /v1/inbox/quotes, GET /v1/quotes/{id}).
 // oapi-codegen emits one StrictServerInterface for the whole contract, so
 // this surface must expose all four even though the handlers live in
-// their own package — the same seam shape as QuoteApprover.
+// their own package — the same seam shape as QuoteActions.
 type WebAPI interface {
 	GetSession(ctx context.Context, request authapi.GetSessionRequestObject) (authapi.GetSessionResponseObject, error)
 	SwitchOrganization(ctx context.Context, request authapi.SwitchOrganizationRequestObject) (authapi.SwitchOrganizationResponseObject, error)

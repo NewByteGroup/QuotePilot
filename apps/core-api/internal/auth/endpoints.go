@@ -52,17 +52,18 @@ type Endpoints struct {
 	ipLimiter    *platform.Limiter
 	emailLimiter *platform.Limiter
 	now          func() time.Time
-	// Approver serves approveQuote on this same strict surface; assigned
-	// post-build in cmd/server (it needs the River client for the
-	// in-transaction send enqueue — the same post-build assignment as
-	// jobs.RfqIngestWorker.Inserter). Nil fails the call loudly.
-	Approver QuoteApprover
+	// Quotes serves the /quotes/{id}/* action routes on this same strict
+	// surface; assigned post-build in cmd/server (approve needs the River
+	// client for the in-transaction send enqueue — the same post-build
+	// assignment as jobs.RfqIngestWorker.Inserter). Nil fails the call
+	// loudly.
+	Quotes QuoteActions
 	// Web serves the four /v1/* read-surface routes on this same strict
-	// surface; assigned post-build in cmd/server alongside Approver. Nil
+	// surface; assigned post-build in cmd/server alongside Quotes. Nil
 	// fails the call loudly.
 	Web WebAPI
 	// Reprocessor serves POST /v1/rfqs/{id}/reprocess on this same strict
-	// surface; assigned post-build in cmd/server alongside Approver (it
+	// surface; assigned post-build in cmd/server alongside Quotes (it
 	// needs the River client for the in-transaction resume enqueue). Nil
 	// fails the call loudly.
 	Reprocessor RfqReprocessor

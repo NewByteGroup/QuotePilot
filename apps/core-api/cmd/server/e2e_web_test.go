@@ -79,7 +79,7 @@ func newE2ERig(t *testing.T) *e2eRig {
 	cfg := e2eConfig()
 	inserter := insertOnlyRiverClient(t, db.Pool())
 	endpoints := buildEndpoints(cfg, db, store, enqueueAuthMail(inserter))
-	endpoints.Approver = quotes.NewEndpoints(db, inserter)
+	endpoints.Quotes = quotes.NewEndpoints(db, inserter)
 	endpoints.Web = webapi.NewEndpoints(db, store, cfg, time.Now)
 	endpoints.Reprocessor = rfqs.NewEndpoints(db, inserter, reprocessMinInterval(), time.Now)
 	srv := httptest.NewServer(buildMux(cfg, store, auth.NewServer(endpoints), nil))
