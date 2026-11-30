@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
+import logging
 import re
 
 import httpx
@@ -296,3 +298,32 @@ def test_render_org_requires_display_fields(field: str) -> None:
 
     assert response.status_code == 422
     assert response.json() == {"error": "invalid_render_request"}
+
+
+class FailingPdfRenderer:
+    """Named fake whose render always raises — proves the log stays terse."""
+
+    def __call__(self, request: RenderRequest) -> bytes:
+        raise RuntimeError("private render error detail")
+
+
+def test_render_failure_logs_exception_class_without_details(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("server.app.render_pdf", FailingPdfRenderer())
+    logger = logging.getLogger("quotepilot.ai_engine.requests")
+    response = post_render(quote_request())
+    assert response.status_code == 500
+    assert response.json() == {"error": "render_failed"}
+    records = [
+        record
+        for record in caplog.records
+        if record.name == logger.name and record.levelno == logging.WARNING
+    ]
+    assert len(records) == 1
+    assert json.loads(records[0].getMessage()) == {
+        "correlation_id": quote_request()["correlation_id"],
+        "route": "/v1/render/quote",
+        "error_class": "RuntimeError",
+    }
+    assert "private render error detail" not in caplog.text

@@ -171,6 +171,13 @@ the AI Engine loads only the built-in snapshot in that mode.
 
 ### Roll out the quote renderer
 
-1. Deploy the matching `core-api` revision first and wait until all render workers run it. Core retries a 404 from an older ai-engine while the render route is being rolled out.
-2. Deploy the matching `ai-engine` image to the same environment. The deploy workflow publishes both images but only redeploys Core.
-3. After both are ready, reprocess previously cancelled or exhausted renders through the normal tenant-scoped `POST /rfqs/{id}/reprocess`. A `READY` RFQ with a `DRAFT` quote missing its PDF resumes `rfq_render` for the same quote version. Confirm attachment without approving or sending the quote. Deploying the new image does not automatically requeue historical jobs.
+1. Deploy the matching `core-api` revision first and wait until all render
+   workers run it. Core retries a 404 from an older ai-engine while the render
+   route is being rolled out.
+2. Deploy the matching `ai-engine` image to the same environment. The deploy
+   workflow publishes both images but only redeploys Core.
+3. After both are ready, reprocess previously cancelled or exhausted renders
+   through the normal tenant-scoped `POST /v1/rfqs/{id}/reprocess`. A `READY`
+   RFQ with a `DRAFT` quote missing its PDF resumes `rfq_render` for the same
+   quote version. Confirm attachment without approving or sending the quote.
+   Deploying the new image does not automatically requeue historical jobs.

@@ -343,7 +343,18 @@ async def _render_quote(document: RenderRequest) -> JSONResponse:
     # absent while S5 owns the send body (see ai-engine.yaml).
     try:
         pdf = await run_in_threadpool(render_pdf, document)
-    except Exception:
+    except Exception as exc:
+        # Exception class only — the message may carry tenant content.
+        _LOG.warning(
+            "%s",
+            json.dumps(
+                {
+                    "correlation_id": str(document.correlation_id),
+                    "route": "/v1/render/quote",
+                    "error_class": type(exc).__name__,
+                }
+            ),
+        )
         return _error(500, "render_failed")
     return JSONResponse({"pdf_b64": b64encode(pdf).decode("ascii")})
 
