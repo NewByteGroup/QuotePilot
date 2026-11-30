@@ -386,27 +386,50 @@ def _mount_render(app: FastAPI, expected: tuple[bytes, ...]) -> None:
         return response
 
 
+def _log_carrier_offer_error(correlation_id: UUID, exc: Exception) -> None:
+    # Exception class only — the message may carry carrier credentials.
+    _LOG.warning(
+        "%s",
+        json.dumps(
+            {
+                "correlation_id": str(correlation_id),
+                "route": _CARRIER_OFFER_PATH,
+                "error_class": type(exc).__name__,
+            }
+        ),
+    )
+
+
+async def _call_carrier_offer_provider(
+    provider: CarrierOfferProvider, query: CarrierOfferSearchRequest
+) -> JSONResponse:
+    try:
+        result = await provider.search(query)
+        return JSONResponse(result.model_dump(mode="json"))
+    except Exception as exc:
+        _log_carrier_offer_error(query.correlation_id, exc)
+        return _error(502, "carrier_offer_search_failed")
+
+
 async def _search_carrier_offer(
     provider: CarrierOfferProvider | None, query: CarrierOfferSearchRequest
 ) -> JSONResponse:
     if provider is None:
         return _error(503, "carrier_offer_provider_unavailable")
+    return await _call_carrier_offer_provider(provider, query)
+
+
+async def _parse_carrier_offer_request(
+    request: Request,
+) -> CarrierOfferSearchRequest | JSONResponse:
     try:
-        result = await provider.search(query)
-        return JSONResponse(result.model_dump(mode="json"))
-    except Exception as exc:
-        # Exception class only — the message may carry carrier credentials.
-        _LOG.warning(
-            "%s",
-            json.dumps(
-                {
-                    "correlation_id": str(query.correlation_id),
-                    "route": _CARRIER_OFFER_PATH,
-                    "error_class": type(exc).__name__,
-                }
-            ),
+        return CarrierOfferSearchRequest.model_validate_json(
+            await _bounded_body(request, 4096)
         )
-        return _error(502, "carrier_offer_search_failed")
+    except RequestTooLarge:
+        return _error(413, "request_too_large")
+    except (ValueError, ClientDisconnect):
+        return _error(422, "invalid_carrier_offer_request")
 
 
 def _mount_carrier_offer_search(
@@ -422,16 +445,11 @@ def _mount_carrier_offer_search(
         started = perf_counter()
         if not _authorized(request, expected):
             return _error(401, "unauthorized")
-        try:
-            query = CarrierOfferSearchRequest.model_validate_json(
-                await _bounded_body(request, 4096)
-            )
-        except RequestTooLarge:
-            return _error(413, "request_too_large")
-        except (ValueError, ClientDisconnect):
-            return _error(422, "invalid_carrier_offer_request")
-        response = await _search_carrier_offer(provider, query)
-        _log_request(query.correlation_id, _CARRIER_OFFER_PATH, response, started)
+        parsed = await _parse_carrier_offer_request(request)
+        if isinstance(parsed, JSONResponse):
+            return parsed
+        response = await _search_carrier_offer(provider, parsed)
+        _log_request(parsed.correlation_id, _CARRIER_OFFER_PATH, response, started)
         return response
 
 
