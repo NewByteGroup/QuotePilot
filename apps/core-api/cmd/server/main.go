@@ -71,12 +71,19 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("server: open qp_app pool: %w", err)
 	}
 	defer db.Close()
+	admin, err := openAdmin(ctx, &cfg)
+	if err != nil {
+		return err
+	}
+	if admin != nil {
+		defer admin.Close()
+	}
 	store := platform.NewStore(db.Pool())
 	mailer, err := newMailer(&cfg)
 	if err != nil {
 		return err
 	}
-	riverClient, err := startJobs(ctx, db, store, mailer, newReceiver(&cfg), newSender(&cfg), newStorage(), newOutboundFrom(&cfg), newAIEngine(&cfg), newRateFetcher(&cfg), cfg.AIEngineDevReferenceData)
+	riverClient, err := startJobs(ctx, db, admin, store, mailer, newReceiver(&cfg), newSender(&cfg), newStorage(), newOutboundFrom(&cfg), newAIEngine(&cfg), newRateFetcher(&cfg), cfg.AIEngineDevReferenceData)
 	if err != nil {
 		return err
 	}
@@ -100,6 +107,24 @@ func run(ctx context.Context) error {
 	endpoints.Ops = ops.NewEndpoints(inboxdb.New(db.Pool()), store)
 	srv := newServer(&cfg, store, auth.NewServer(endpoints), inboxServer)
 	return serve(ctx, srv, riverClient)
+}
+
+// openAdmin opens the qp_admin pool the connector platform writes ride —
+// migration 0002 grants EXECUTE on the platform_* functions to qp_admin
+// alone, so Layer C snapshot/status writes can never come from qp_app.
+// QP_ADMIN_DSN absent means the platform path is not provisioned in this
+// deploy: warn and boot without the connector workers rather than fail
+// the whole server (issue #102).
+func openAdmin(ctx context.Context, cfg *platform.Config) (*tenantdb.DB, error) {
+	if cfg.AdminDSN == "" {
+		slog.Warn("server: QP_ADMIN_DSN unset — connector.run and connector.schedule disabled")
+		return nil, nil
+	}
+	admin, err := tenantdb.Open(ctx, cfg.AdminDSN)
+	if err != nil {
+		return nil, fmt.Errorf("server: open qp_admin pool: %w", err)
+	}
+	return admin, nil
 }
 
 // newServer assembles the bounded http.Server — every timeout is set so a
@@ -475,9 +500,12 @@ func newExtractWorker(db tenantdb.TenantRunner, engine aiengine.Client, storage 
 // whose outbox the login transaction stages (migration 0004),
 // auth_mail_sweep, the periodic pass that deletes the outbox rows the
 // per-job path leaves dead (migration 0014), and rfq_ingest, stage S1 of
-// the quote pipeline (spec section 4). The reindexer is disabled (its
+// the quote pipeline (spec section 4). connector.run and
+// connector.schedule join only when the qp_admin pool is provisioned —
+// Layer C writes go through platform_* functions qp_app cannot EXECUTE
+// (migration 0002, issue #102). The reindexer is disabled (its
 // fast schedule was a spike affordance; production never owns it).
-func startJobs(ctx context.Context, db *tenantdb.DB, store *platform.Store, mailer platform.MailSender, recv resend.Receiver, sender resend.Sender, storage platform.ObjectStorage, outboundFrom string, engine aiengine.Client, fetcher carrier.Fetcher, allowDevReferences bool) (*river.Client[pgx.Tx], error) {
+func startJobs(ctx context.Context, db *tenantdb.DB, admin *tenantdb.DB, store *platform.Store, mailer platform.MailSender, recv resend.Receiver, sender resend.Sender, storage platform.ObjectStorage, outboundFrom string, engine aiengine.Client, fetcher carrier.Fetcher, allowDevReferences bool) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, jobs.NewEchoTenantWorker(db))
 	river.AddWorker(workers, jobs.NewAuthMailWorker(store, mailer, time.Now))
@@ -496,6 +524,26 @@ func startJobs(ctx context.Context, db *tenantdb.DB, store *platform.Store, mail
 	river.AddWorker(workers, price)
 	river.AddWorker(workers, jobs.NewRfqRenderWorker(db, engine, storage))
 	river.AddWorker(workers, jobs.NewQuoteSendWorker(db, sender, storage, outboundFrom))
+	// The connector pipeline reads the Layer C registry on qp_app and
+	// writes it on qp_admin — one catalog over the app pool serves both
+	// workers; the write seam takes the admin pool.
+	var sched *jobs.ConnectorScheduleWorker
+	periodics := []*river.PeriodicJob{
+		river.NewPeriodicJob(river.PeriodicInterval(time.Hour), func() (river.JobArgs, *river.InsertOpts) {
+			return jobs.AuthMailSweepArgs{}, nil
+		}, nil),
+	}
+	if admin != nil {
+		catalog := jobs.NewConnectorCatalog(db.Pool())
+		river.AddWorker(workers,
+			jobs.NewConnectorRunWorker(catalog, jobs.NewConnectorPlatform(admin.Pool()), engine, storage, time.Now))
+		sched = jobs.NewConnectorScheduleWorker(catalog)
+		river.AddWorker(workers, sched)
+		periodics = append(periodics,
+			river.NewPeriodicJob(river.PeriodicInterval(jobs.ConnectorScheduleInterval), func() (river.JobArgs, *river.InsertOpts) {
+				return jobs.ConnectorScheduleArgs{}, nil
+			}, nil))
+	}
 	client, err := river.NewClient(riverpgxv5.New(db.Pool()), &river.Config{
 		// Every queue a worker drains is declared: rfq_ingest chains
 		// rfq_extract into `extract`, S2 chains rfq_fetch_rates and S3a
@@ -515,12 +563,9 @@ func startJobs(ctx context.Context, db *tenantdb.DB, store *platform.Store, mail
 		// so it rides the default queue (migration 0014). PeriodicInterval,
 		// not a cron string — NewPeriodicJob takes a PeriodicSchedule, and
 		// pinning the phase with a robfig dependency buys nothing for rows
-		// that are already dead.
-		PeriodicJobs: []*river.PeriodicJob{
-			river.NewPeriodicJob(river.PeriodicInterval(time.Hour), func() (river.JobArgs, *river.InsertOpts) {
-				return jobs.AuthMailSweepArgs{}, nil
-			}, nil),
-		},
+		// that are already dead. connector.schedule's fan-out tick joins
+		// the slice when the admin pool is up (issue #102).
+		PeriodicJobs:      periodics,
 		Workers:           workers,
 		Schema:            "river",
 		Logger:            slog.Default(),
@@ -541,6 +586,9 @@ func startJobs(ctx context.Context, db *tenantdb.DB, store *platform.Store, mail
 	extract.Inserter = client
 	rates.Inserter = client
 	price.Inserter = client
+	if sched != nil {
+		sched.Enqueuer = client
+	}
 	if err := client.Start(ctx); err != nil {
 		return nil, fmt.Errorf("server: start river: %w", err)
 	}

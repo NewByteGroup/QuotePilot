@@ -148,6 +148,27 @@ func (c *HTTPClient) SearchCarrierOffer(ctx context.Context, req CarrierOfferSea
 	return &out, nil
 }
 
+// connectorRunRequest mirrors POST /connectors/{slug}/run's body — the
+// force flag asks the engine to bypass its freshness short-circuit;
+// connector.run sends it false (scheduled cadence only, RFC-003 §3).
+type connectorRunRequest struct {
+	Force bool `json:"force"`
+}
+
+// RunConnector calls POST /connectors/{slug}/run (PROVISIONAL route —
+// pending the ai-engine connector phase, RFC-003 §3). The slug is the
+// whole request: no tenant context crosses the wire (rule 2). Like
+// Extract, the output returns raw — the connector.run worker's hard
+// checks (hash verification, schema_version/kind, per-row domains) are
+// what stand between the wire and the immutable snapshot (rule 6).
+func (c *HTTPClient) RunConnector(ctx context.Context, slug string) (*ConnectorOutput, error) {
+	var out ConnectorOutput
+	if err := c.post(ctx, "connector_run", "/connectors/"+url.PathEscape(slug)+"/run", connectorRunRequest{}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // maxRenderPDFBytes bounds the decoded PDF core accepts from the render
 // endpoint (spec S4 contract: ≤ 16 MiB) — a one-page quote document sits
 // far under this, so an oversize body is a contract violation, never a
