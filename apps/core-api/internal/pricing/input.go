@@ -367,6 +367,10 @@ func (f FixedFee) validate() error {
 	}
 }
 
+// validate enforces the extracted_rates_json v1 row domains (spec
+// 2026-11-30): positive period, non-negative amounts and bounds, ordered
+// CIF range and a pinned snapshot — issue #100 tightened PeriodDays and
+// the optional minimum bounds.
 func (b FeeBand) validate() error {
 	if b.Location == "" {
 		return errors.New("location required")
@@ -379,6 +383,15 @@ func (b FeeBand) validate() error {
 	}
 	if b.CIFMin.GreaterThan(b.CIFMax) {
 		return fmt.Errorf("cif_min %s above cif_max %s", b.CIFMin, b.CIFMax)
+	}
+	if b.PeriodDays <= 0 {
+		return fmt.Errorf("non-positive period days %d", b.PeriodDays)
+	}
+	if b.WeightMinKg != nil && b.WeightMinKg.IsNegative() {
+		return fmt.Errorf("negative weight min %s", *b.WeightMinKg)
+	}
+	if b.VolumeMinM3 != nil && b.VolumeMinM3.IsNegative() {
+		return fmt.Errorf("negative volume min %s", *b.VolumeMinM3)
 	}
 	if b.SnapshotID == uuid.Nil {
 		return errors.New("snapshot id required")

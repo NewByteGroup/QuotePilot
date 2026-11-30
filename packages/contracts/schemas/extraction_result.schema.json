@@ -65,7 +65,8 @@
         "declared_insurance_amount": { "$ref": "./common.schema.json#/$defs/FieldValue", "description": "value: DecimalString; insurance amount declared in the documents, an input to the import CIF base (declared or zero) — NOT a charge line (RFC-001 section 4). Optional: absent when the email declares none." },
         "declared_insurance_currency": { "$ref": "./common.schema.json#/$defs/FieldValue", "description": "value: Iso4217Currency for declared_insurance_amount." },
         "ncm": { "$ref": "./common.schema.json#/$defs/FieldValue", "description": "value: 8-digit NCM code (optional field; checked against the NCM reference table)." },
-        "ready_date": { "$ref": "./common.schema.json#/$defs/FieldValue", "description": "value: IsoDate; cargo-ready date (optional)." }
+        "ready_date": { "$ref": "./common.schema.json#/$defs/FieldValue", "description": "value: IsoDate; cargo-ready date (optional)." },
+        "terminal_requested": { "$ref": "./common.schema.json#/$defs/FieldValue", "description": "value: \"true\" | \"false\"; the buyer asked for destination terminal handling — gates the import TERMINAL_STORAGE_THC group under DAP/DPU (pricing engine spec section 3). Optional: absent means false (spec 2026-11-30, issue #100 decision 5)." }
       },
       "additionalProperties": false
     },

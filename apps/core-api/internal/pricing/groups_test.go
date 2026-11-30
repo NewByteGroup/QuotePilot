@@ -170,6 +170,38 @@ func TestBandCands_UpperBoundExclusive(t *testing.T) {
 	}
 }
 
+// TestBandCands_LowerBoundInclusive pins the half-open range's other
+// edge: a CIF base of exactly cif_min matches [cif_min, cif_max) — the
+// extracted_rates_json v1 row semantics (spec 2026-11-30).
+func TestBandCands_LowerBoundInclusive(t *testing.T) {
+	in := freightInput()
+	in.Snapshots = []FeeBand{band("BRSSZ", "50000", "100000", 5, "1400.0000")}
+	fxr := newFXResolver(in)
+	c, outcome := bandCand(in, d("50000.00"), fxr)
+	if outcome != bandPriced || !c.net.Equal(d("1400.0000")) {
+		t.Fatalf("CIFMin is inclusive: 50000 must match [50000,100000): %v", outcome)
+	}
+}
+
+// TestBandCands_SnapshotIDTiebreak: equal PeriodDays contenders resolve
+// by snapshot id ascending — the deterministic tiebreak (spec §4 step 5,
+// Q9 first-period rule).
+func TestBandCands_SnapshotIDTiebreak(t *testing.T) {
+	in := freightInput()
+	lo := band("BRSSZ", "0", "100000", 5, "900.0000")
+	hi := lo
+	lo.SnapshotID = uid("00000000-0000-0000-0000-000000000001")
+	hi.SnapshotID = uid("ffffffff-ffff-ffff-ffff-ffffffffffff")
+	hi.Amount = d("800.0000")
+	// Order the input so the tiebreak — not slice order — decides.
+	in.Snapshots = []FeeBand{hi, lo}
+	fxr := newFXResolver(in)
+	c, outcome := bandCand(in, d("75000.00"), fxr)
+	if outcome != bandPriced || !c.net.Equal(d("900.0000")) {
+		t.Fatalf("same-period bands must pick the lower snapshot id: %+v", c)
+	}
+}
+
 func TestBandCands_FirstPeriodOnly(t *testing.T) {
 	in := freightInput()
 	in.Snapshots = []FeeBand{
@@ -196,6 +228,25 @@ func TestBandCands_WeightBoundRespected(t *testing.T) {
 	in.Snapshots = []FeeBand{b}
 	if _, outcome := bandCand(in, d("75000.00"), fxr); outcome != bandPriced {
 		t.Fatal("cargo at or above the minimum must match")
+	}
+}
+
+// TestBandCands_VolumeBoundRespected mirrors the weight rule on the
+// volume minimum: below the bound no match, at or above it prices —
+// input volume is 54 m³.
+func TestBandCands_VolumeBoundRespected(t *testing.T) {
+	in := freightInput()
+	b := band("BRSSZ", "0", "100000", 5, "900.0000")
+	b.VolumeMinM3 = dp("60") // input volume is 54 -> below minimum
+	in.Snapshots = []FeeBand{b}
+	fxr := newFXResolver(in)
+	if _, outcome := bandCand(in, d("75000.00"), fxr); outcome != bandNoMatch {
+		t.Fatal("volume bound must exclude cargo below the minimum")
+	}
+	b.VolumeMinM3 = dp("54")
+	in.Snapshots = []FeeBand{b}
+	if _, outcome := bandCand(in, d("75000.00"), fxr); outcome != bandPriced {
+		t.Fatal("cargo at the minimum must match")
 	}
 }
 

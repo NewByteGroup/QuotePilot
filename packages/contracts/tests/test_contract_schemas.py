@@ -165,5 +165,26 @@ class DeclaredFreightInsuranceTests(unittest.TestCase):
             self.validator.validate(doc)
 
 
+class TerminalRequestedTests(unittest.TestCase):
+    """Issue #100 decision 5: the optional terminal_requested key carries a
+    boolean string and gates the import terminal group under DAP/DPU."""
+
+    def setUp(self) -> None:
+        self.validator = _validator(_EXTRACTION)
+
+    def test_terminal_requested_validates(self) -> None:
+        doc = _extraction({"terminal_requested": _field_value("true", "sim, terminal")})
+        self.validator.validate(doc)
+
+    def test_terminal_requested_is_not_required(self) -> None:
+        self.validator.validate(_extraction({"incoterm": _field_value("DAP", "DAP Santos")}))
+
+    def test_unknown_field_key_still_rejected(self) -> None:
+        """fields is additionalProperties: false — uncontracted keys fail."""
+        doc = _extraction({"terminal_reqested": _field_value("true")})
+        with self.assertRaises(jsonschema.ValidationError):
+            self.validator.validate(doc)
+
+
 if __name__ == "__main__":
     unittest.main()

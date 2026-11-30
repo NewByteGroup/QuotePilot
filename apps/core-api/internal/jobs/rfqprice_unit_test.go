@@ -1,10 +1,8 @@
 package jobs
 
-// White-box unit tests for rfq_price's pure helpers — the pieces real
-// Postgres cannot reach today (no extracted_rates_json decoder exists
-// yet, so no COMPLETE quote can carry a tariff-sourced freight line;
-// the never-silent-fallback invariant is proven here instead and the
-// gap is flagged on the PR).
+// White-box unit tests for rfq_price's pure helpers — extraction decode,
+// direction derivation and the never-silent-fallback invariant that real
+// Postgres cannot reach directly.
 
 import (
 	"testing"
@@ -217,7 +215,7 @@ func TestMissingGroupCategory(t *testing.T) {
 
 // TestBuildShipmentHappyFields: the assembled Input reads the extraction
 // contract exactly — normalized locodes, derived direction, container
-// count, ready_date as quote date, the flagged nil/empty candidates.
+// count, ready_date as quote date, the worker-side candidate defaults.
 func TestBuildShipmentHappyFields(t *testing.T) {
 	now := time.Date(2026, 3, 10, 9, 0, 0, 0, time.UTC)
 	fields := map[string]extractedField{
@@ -241,9 +239,43 @@ func TestBuildShipmentHappyFields(t *testing.T) {
 	assert.Equal(t, 2, in.ContainerCount)
 	assert.Equal(t, time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC), in.QuoteDate)
 	assert.Equal(t, now, in.PricedAt)
-	assert.False(t, in.TerminalRequested, "terminal is never requested — not extracted")
-	assert.Nil(t, in.Snapshots, "no snapshot decoder exists yet")
+	assert.False(t, in.TerminalRequested, "absent terminal_requested means false")
 	assert.Empty(t, in.FXRates)
+}
+
+// TestBuildShipmentTerminalRequested: the optional extraction key parses
+// "true"/"false" (case-insensitive); a present-but-unparsable value is
+// malformed input — PRICING_INCOMPLETE, never guessed (issue #100
+// decision 5; DAP/DPU's terminal gate reads this flag).
+func TestBuildShipmentTerminalRequested(t *testing.T) {
+	now := time.Now()
+	base := func() map[string]extractedField {
+		return map[string]extractedField{
+			"incoterm":          {Value: "DAP"},
+			"modal":             {Value: "FCL"},
+			"origin_locode":     {Value: "CNSHA"},
+			"dest_locode":       {Value: "BRSSZ"},
+			"equipment_or_unit": {Value: "40HC"},
+			"quantity":          {Value: "2"},
+		}
+	}
+	fields := base()
+	fields["terminal_requested"] = extractedField{Value: "TRUE"}
+	v := buildShipment(fields, now)
+	assert.Empty(t, string(v.park))
+	assert.True(t, v.in.TerminalRequested, "TRUE normalizes to true")
+
+	fields = base()
+	fields["terminal_requested"] = extractedField{Value: "false"}
+	v = buildShipment(fields, now)
+	assert.Empty(t, string(v.park))
+	assert.False(t, v.in.TerminalRequested)
+
+	fields = base()
+	fields["terminal_requested"] = extractedField{Value: "yes please"}
+	v = buildShipment(fields, now)
+	assert.Equal(t, ReviewReasonPricingIncomplete, v.park)
+	assert.Equal(t, "terminal_requested", v.field)
 }
 
 // TestBuildShipmentParkOrder: required fields are checked before
