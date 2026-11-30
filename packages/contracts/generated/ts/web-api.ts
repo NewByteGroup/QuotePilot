@@ -441,7 +441,73 @@ export interface components {
             extraction: components["schemas"]["ExtractedField"][];
             /** @description Null while the quote is still processing. */
             pricing: components["schemas"]["PriceComposition"] | null;
+            approval: components["schemas"]["QuoteApproval"];
         };
+        /**
+         * @description Approval and send state of the LATEST quote version — the audit
+         *     page's action block (issue #120): the version handle `POST
+         *     /quotes/{id}/approve` takes, whether that call would stamp, the
+         *     S5 send's authoritative state, the render flag and the recipient
+         *     the send worker would use. Every member derives from stored
+         *     columns — the handler touches neither object storage nor a
+         *     mutation, and nothing is inferred.
+         */
+        QuoteApproval: {
+            /**
+             * Format: uuid
+             * @description `app.quotes.id` of the latest version — the path parameter
+             *     of `POST /quotes/{id}/approve` (the same value
+             *     `quote.quoteVersionId` carries). Null while no quote version
+             *     exists.
+             */
+            quoteVersionId: string | null;
+            /** @description The latest version's sequence; null while no quote version exists. */
+            version: number | null;
+            readiness: components["schemas"]["ApprovalReadiness"];
+            sendState: components["schemas"]["QuoteSendState"];
+            /**
+             * @description `pdf_storage_key` is non-empty on the latest version — the
+             *     key's presence only; the rendered object is never fetched
+             *     here.
+             */
+            pdfReady: boolean;
+            /**
+             * Format: email
+             * @description The address `quote_send` would deliver to — the RFQ's
+             *     `customer_email` through the send worker's own validation.
+             *     Null when the stored address is absent or unparseable; a
+             *     display hint for the UI, not a readiness input.
+             */
+            expectedRecipient: string | null;
+        };
+        ApprovalReadiness: {
+            /** @description True only when POST /quotes/{id}/approve on quoteVersionId would stamp. */
+            ready: boolean;
+            reason: components["schemas"]["ApprovalReadinessReason"];
+        };
+        /**
+         * @description Why `ready` is false — the vocabulary of the approve endpoint's
+         *     refusal kinds, in its own check order: `not_found` when the RFQ
+         *     carries no quote version yet (the approve call would 404),
+         *     `superseded` for a version retired by recalculation,
+         *     `already_approved` for the idempotent no-op state,
+         *     `negative_margin` for a below-cost pinned price and
+         *     `quote_not_rendered` while `pdf_storage_key` is still empty.
+         *     `ok` pairs with `ready: true`.
+         * @enum {string}
+         */
+        ApprovalReadinessReason: "ok" | "not_found" | "quote_not_rendered" | "superseded" | "already_approved" | "negative_margin";
+        /**
+         * @description The S5 send's authoritative state — derived, never inferred:
+         *     `sent` when `sent_outbound_message_id` is set; `queued` while a
+         *     live `quote_send` river job exists; `failed` once the send job
+         *     reached a terminal state or a `quote.send_refused` audit row was
+         *     written; `none` for a version never approved; `unknown` for an
+         *     approved, unsent version with no live job and no failure signal
+         *     (a completed job whose bookkeeping drifted lands here too).
+         * @enum {string}
+         */
+        QuoteSendState: "none" | "queued" | "sent" | "failed" | "unknown";
         QuoteEmail: {
             /** Format: email */
             from: string;

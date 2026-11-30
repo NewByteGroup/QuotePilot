@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/mail"
 	"strings"
 	"time"
 
@@ -411,13 +410,16 @@ func (w *QuoteSendWorker) buildSendRequest(q sendQuote, rfq sendRfq, b sendBrand
 
 // recipient validates the RFQ's customer address — an empty or malformed
 // address is deterministic drift (the row was written from a verified
-// inbound From), so it refuses rather than retrying.
+// inbound From), so it refuses rather than retrying. The parse itself is
+// platform.SendRecipient: the same derivation the detail endpoint's
+// expectedRecipient reports, so the audit view can never disagree with
+// the address the send would use.
 func recipient(email string) (string, error) {
-	addr, err := mail.ParseAddress(strings.TrimSpace(email))
-	if err != nil {
+	addr, ok := platform.SendRecipient(email)
+	if !ok {
 		return "", fmt.Errorf("jobs: quote_send: rfq customer_email %q is not a usable address", email)
 	}
-	return addr.Address, nil
+	return addr, nil
 }
 
 // fromAddress builds "Name <platform-addr>" — From must be a Resend-

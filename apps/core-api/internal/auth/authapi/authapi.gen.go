@@ -18,6 +18,36 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for ApprovalReadinessReason.
+const (
+	ReasonAlreadyApproved  ApprovalReadinessReason = "already_approved"
+	ReasonNegativeMargin   ApprovalReadinessReason = "negative_margin"
+	ReasonNotFound         ApprovalReadinessReason = "not_found"
+	ReasonOk               ApprovalReadinessReason = "ok"
+	ReasonQuoteNotRendered ApprovalReadinessReason = "quote_not_rendered"
+	ReasonSuperseded       ApprovalReadinessReason = "superseded"
+)
+
+// Valid indicates whether the value is a known member of the ApprovalReadinessReason enum.
+func (e ApprovalReadinessReason) Valid() bool {
+	switch e {
+	case ReasonAlreadyApproved:
+		return true
+	case ReasonNegativeMargin:
+		return true
+	case ReasonNotFound:
+		return true
+	case ReasonOk:
+		return true
+	case ReasonQuoteNotRendered:
+		return true
+	case ReasonSuperseded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EmailSegmentHighlight.
 const (
 	Extracted EmailSegmentHighlight = "extracted"
@@ -249,6 +279,33 @@ func (e PriceSourceKind) Valid() bool {
 	}
 }
 
+// Defines values for QuoteSendState.
+const (
+	SendFailed  QuoteSendState = "failed"
+	SendNone    QuoteSendState = "none"
+	SendQueued  QuoteSendState = "queued"
+	SendSent    QuoteSendState = "sent"
+	SendUnknown QuoteSendState = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the QuoteSendState enum.
+func (e QuoteSendState) Valid() bool {
+	switch e {
+	case SendFailed:
+		return true
+	case SendNone:
+		return true
+	case SendQueued:
+		return true
+	case SendSent:
+		return true
+	case SendUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for QuoteStatus.
 const (
 	APPROVEDSENT QuoteStatus = "APPROVED_SENT"
@@ -391,6 +448,32 @@ type AppliedFxRate struct {
 	ReferenceLabel string `json:"referenceLabel"`
 	ReferenceRate  string `json:"referenceRate"`
 }
+
+// ApprovalReadiness defines model for ApprovalReadiness.
+type ApprovalReadiness struct {
+	// Ready True only when POST /quotes/{id}/approve on quoteVersionId would stamp.
+	Ready bool `json:"ready"`
+
+	// Reason Why `ready` is false — the vocabulary of the approve endpoint's
+	// refusal kinds, in its own check order: `not_found` when the RFQ
+	// carries no quote version yet (the approve call would 404),
+	// `superseded` for a version retired by recalculation,
+	// `already_approved` for the idempotent no-op state,
+	// `negative_margin` for a below-cost pinned price and
+	// `quote_not_rendered` while `pdf_storage_key` is still empty.
+	// `ok` pairs with `ready: true`.
+	Reason ApprovalReadinessReason `json:"reason"`
+}
+
+// ApprovalReadinessReason Why `ready` is false — the vocabulary of the approve endpoint's
+// refusal kinds, in its own check order: `not_found` when the RFQ
+// carries no quote version yet (the approve call would 404),
+// `superseded` for a version retired by recalculation,
+// `already_approved` for the idempotent no-op state,
+// `negative_margin` for a below-cost pinned price and
+// `quote_not_rendered` while `pdf_storage_key` is still empty.
+// `ok` pairs with `ready: true`.
+type ApprovalReadinessReason string
 
 // ApproveQuoteResponse defines model for ApproveQuoteResponse.
 type ApproveQuoteResponse struct {
@@ -792,9 +875,56 @@ type PriceSource struct {
 // PriceSourceKind defines model for PriceSource.Kind.
 type PriceSourceKind string
 
+// QuoteApproval Approval and send state of the LATEST quote version — the audit
+// page's action block (issue #120): the version handle `POST
+// /quotes/{id}/approve` takes, whether that call would stamp, the
+// S5 send's authoritative state, the render flag and the recipient
+// the send worker would use. Every member derives from stored
+// columns — the handler touches neither object storage nor a
+// mutation, and nothing is inferred.
+type QuoteApproval struct {
+	// ExpectedRecipient The address `quote_send` would deliver to — the RFQ's
+	// `customer_email` through the send worker's own validation.
+	// Null when the stored address is absent or unparseable; a
+	// display hint for the UI, not a readiness input.
+	ExpectedRecipient *openapi_types.Email `json:"expectedRecipient"`
+
+	// PdfReady `pdf_storage_key` is non-empty on the latest version — the
+	// key's presence only; the rendered object is never fetched
+	// here.
+	PdfReady bool `json:"pdfReady"`
+
+	// QuoteVersionID `app.quotes.id` of the latest version — the path parameter
+	// of `POST /quotes/{id}/approve` (the same value
+	// `quote.quoteVersionId` carries). Null while no quote version
+	// exists.
+	QuoteVersionID *openapi_types.UUID `json:"quoteVersionId"`
+	Readiness      ApprovalReadiness   `json:"readiness"`
+
+	// SendState The S5 send's authoritative state — derived, never inferred:
+	// `sent` when `sent_outbound_message_id` is set; `queued` while a
+	// live `quote_send` river job exists; `failed` once the send job
+	// reached a terminal state or a `quote.send_refused` audit row was
+	// written; `none` for a version never approved; `unknown` for an
+	// approved, unsent version with no live job and no failure signal
+	// (a completed job whose bookkeeping drifted lands here too).
+	SendState QuoteSendState `json:"sendState"`
+
+	// Version The latest version's sequence; null while no quote version exists.
+	Version *int `json:"version"`
+}
+
 // QuoteDetail defines model for QuoteDetail.
 type QuoteDetail struct {
-	Email QuoteEmail `json:"email"`
+	// Approval Approval and send state of the LATEST quote version — the audit
+	// page's action block (issue #120): the version handle `POST
+	// /quotes/{id}/approve` takes, whether that call would stamp, the
+	// S5 send's authoritative state, the render flag and the recipient
+	// the send worker would use. Every member derives from stored
+	// columns — the handler touches neither object storage nor a
+	// mutation, and nothing is inferred.
+	Approval QuoteApproval `json:"approval"`
+	Email    QuoteEmail    `json:"email"`
 
 	// Extraction Fields the agent extracted (or inferred) from the email.
 	Extraction []ExtractedField `json:"extraction"`
@@ -814,6 +944,15 @@ type QuoteEmail struct {
 	ReceivedAt time.Time           `json:"receivedAt"`
 	To         openapi_types.Email `json:"to"`
 }
+
+// QuoteSendState The S5 send's authoritative state — derived, never inferred:
+// `sent` when `sent_outbound_message_id` is set; `queued` while a
+// live `quote_send` river job exists; `failed` once the send job
+// reached a terminal state or a `quote.send_refused` audit row was
+// written; `none` for a version never approved; `unknown` for an
+// approved, unsent version with no live job and no failure signal
+// (a completed job whose bookkeeping drifted lands here too).
+type QuoteSendState string
 
 // QuoteStatus Mirrors the `app.quote_status` enum (migration 0002). Approval
 // leaves the version `DRAFT` — the send worker flips it to
