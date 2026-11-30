@@ -41,24 +41,32 @@ _MAX_AMOUNT_LENGTH = 128
 
 def _require_decimal_input(value: object) -> Decimal | str:
     if isinstance(value, Decimal):
-        digits = value.as_tuple()
-        exponent = digits.exponent
-        if not isinstance(exponent, int):
-            raise ValueError("amount must be finite")
-        # Width of format(value, "f") without materializing the expansion.
-        width = (
-            len(digits.digits) + exponent
-            if exponent >= 0
-            else max(len(digits.digits), 1 - exponent) + 1
-        )
-        if width > _MAX_AMOUNT_LENGTH:
-            raise ValueError("amount exceeds 128 wire characters")
-        return value
-    if (
-        isinstance(value, str)
-        and len(value) <= _MAX_AMOUNT_LENGTH
-        and re.fullmatch(_AMOUNT_PATTERN, value)
-    ):
+        return _require_finite_decimal(value)
+    if isinstance(value, str):
+        return _require_amount_string(value)
+    raise ValueError("amount must be a positive plain decimal string")
+
+
+def _require_finite_decimal(value: Decimal) -> Decimal:
+    digits = value.as_tuple()
+    exponent = digits.exponent
+    if not isinstance(exponent, int):
+        raise ValueError("amount must be finite")
+    width = _decimal_wire_width(len(digits.digits), exponent)
+    if width > _MAX_AMOUNT_LENGTH:
+        raise ValueError("amount exceeds 128 wire characters")
+    return value
+
+
+def _decimal_wire_width(digit_count: int, exponent: int) -> int:
+    """Width of format(value, "f") without materializing the expansion."""
+    if exponent >= 0:
+        return digit_count + exponent
+    return max(digit_count, 1 - exponent) + 1
+
+
+def _require_amount_string(value: str) -> str:
+    if len(value) <= _MAX_AMOUNT_LENGTH and re.fullmatch(_AMOUNT_PATTERN, value):
         return value
     raise ValueError("amount must be a positive plain decimal string")
 
@@ -142,10 +150,19 @@ class CarrierOfferSearchResponse(_CarrierModel):
 
 
 class CarrierOfferProvider(Protocol):
-    """Async structural seam every carrier offer provider must satisfy."""
+    """Async structural seam every carrier offer provider must satisfy.
+
+    Example:
+        ``provider: CarrierOfferProvider = ...`` then
+        ``response = await provider.search(request)``.
+    """
 
     async def search(
         self, request: CarrierOfferSearchRequest
     ) -> CarrierOfferSearchResponse:
-        """Return one wire-shaped offer result for a validated request."""
+        """Return one wire-shaped offer result for a validated request.
+
+        Example:
+            ``response = await provider.search(wire_request)``
+        """
         ...
