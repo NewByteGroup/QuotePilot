@@ -453,7 +453,7 @@ components:
         model: { type: string, description: "Pinned classifier model id" }
     CarrierOffer:
       type: object
-      description: "The offer payload persisted as the S3a checkpoint — pricing.CarrierOffer minus id (the row id is supplied at read time)."
+      description: "A normalized offer returned by the carrier search endpoint. New wire responses require amount_basis; historical checkpoints and Core MIRROR can omit it."
       required: [amount_basis, carrier, charges, expires_at]
       additionalProperties: false
       properties:
