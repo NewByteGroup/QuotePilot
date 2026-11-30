@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { EmailPanel } from './email-panel'
 import { PdfPreviewDialog } from './pdf-preview-dialog'
 import { PricePanel } from './price-panel'
+import { RfqReprocessAction } from './rfq-reprocess-action'
 
 const HIGH_PRIORITY_MINUTES = 90
 
@@ -89,7 +90,7 @@ function QuoteAuditView({ quoteId }: { quoteId: string }) {
           <p className="text-muted-foreground pl-8 text-sm">
             {`${quote.subject} · recebido ${formatReceivedAt(quote.receivedAt, now)}`}
           </p>
-          <div className="flex items-center gap-3 pl-8">
+          <div className="flex flex-wrap items-center gap-3 pl-8">
             <Link
               to={`/quotes/${quote.id}/aprovacao`}
               className="text-primary text-sm hover:underline"
@@ -112,6 +113,7 @@ function QuoteAuditView({ quoteId }: { quoteId: string }) {
                 Visualizar PDF
               </Button>
             ) : null}
+            <RfqReprocessAction rfqId={quote.id} quoteStatus={quote.status} approval={approval} />
           </div>
         </div>
         {quote.slaDueAt ? (

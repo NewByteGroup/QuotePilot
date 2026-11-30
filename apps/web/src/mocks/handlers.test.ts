@@ -87,6 +87,10 @@ describe('hybrid handler selection', () => {
       observeCredentials(request)
       return response(200).json(sentinelSession)
     }),
+    http.post('/v1/rfqs/{id}/reprocess', ({ request, response }) => {
+      observeCredentials(request)
+      return response(202).json({ status: 'accepted', resumed_stage: 'rfq_price' })
+    }),
   ]
 
   function installLiveBoundary() {
@@ -97,7 +101,7 @@ describe('hybrid handler selection', () => {
   it('passes core workflow routes to the named typed boundary handlers', async () => {
     installLiveBoundary()
 
-    const [session, switched, inbox, detail, preferences] = await Promise.all([
+    const [session, switched, inbox, detail, preferences, reprocess] = await Promise.all([
       coreClient.GET('/v1/session'),
       coreClient.POST('/v1/session/organization', {
         body: { organizationId: sessionFixture.organization.id },
@@ -107,6 +111,12 @@ describe('hybrid handler selection', () => {
         params: { path: { quoteId: sentinelQuote.id } },
       }),
       coreClient.PATCH('/v1/me/preferences', { body: { name: 'Boundary Sentinel User' } }),
+      coreClient.POST('/v1/rfqs/{id}/reprocess', {
+        params: {
+          header: { 'X-Organization-Id': sessionFixture.organization.id },
+          path: { id: sentinelQuote.id },
+        },
+      }),
     ])
 
     expect(expectData(session).user.name).toBe('Boundary Sentinel User')
@@ -114,7 +124,8 @@ describe('hybrid handler selection', () => {
     expect(expectData(inbox).items).toEqual([])
     expect(expectData(detail).quote.customerName).toBe('Boundary Test Client')
     expect(expectData(preferences).user.name).toBe('Boundary Sentinel User')
-    expect(credentials).toEqual(Array(5).fill('include'))
+    expect(expectData(reprocess)).toEqual({ status: 'accepted', resumed_stage: 'rfq_price' })
+    expect(credentials).toEqual(Array(6).fill('include'))
   })
 
   it('keeps unavailable routes mocked in live-hybrid mode', async () => {
