@@ -3,13 +3,15 @@ export const MOCK_ENABLED: boolean =
   import.meta.env.VITE_API_MOCK === 'true' ||
   (import.meta.env.DEV && import.meta.env.VITE_API_MOCK !== 'false')
 
-// The deployed core-api request edge is real today, so it can leave the mock on its
-// own: VITE_CORE_API_MOCK=false bypasses the auth gateway, mocked ops reads and the
-// exact workflow routes /v1/session, /v1/session/organization, /v1/inbox/quotes
-// and /v1/quotes/{quoteId}. Rates, pricing, identity, connectors and repairs stay
-// mocked; the settings mock is not mounted in live mode.
+// The deployed core-api request edge is real today, so the core workflow leaves
+// the mock on its own: the auth gateway, the ops reads and the workflow routes
+// /v1/session, /v1/session/organization, /v1/inbox/quotes, /v1/quotes/{quoteId},
+// /v1/quotes/{quoteId}/pdf, /v1/rfqs/{rfqId}/attachments/{attachmentId}/content
+// and /v1/rfqs/{id}/reprocess call the real API. VITE_CORE_API_MOCK=true opts the whole contract back into
+// MSW for backend-less frontend work. Rates, pricing, identity, connectors and
+// repairs stay mocked; the settings mock is not mounted in live mode.
 export const CORE_MOCK_ENABLED: boolean =
-  MOCK_ENABLED && import.meta.env.VITE_CORE_API_MOCK !== 'false'
+  MOCK_ENABLED && import.meta.env.VITE_CORE_API_MOCK === 'true'
 
 // True only for the live-core hybrid: the global mock is active, but core-owned routes
 // already bypass it. Private demo data still needs an explicit organization scope.

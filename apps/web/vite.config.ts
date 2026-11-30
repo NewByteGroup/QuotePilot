@@ -46,7 +46,12 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: 'jsdom',
       setupFiles: ['./src/test/setup.ts'],
-      env: { VITE_API_BASE_URL: 'http://localhost/api' },
+      // Tests always run the full contract mock — mocks/node.ts mounts every
+      // handler, so the live-core default must not leak into the suite.
+      env: {
+        VITE_API_BASE_URL: 'http://localhost/api',
+        VITE_CORE_API_MOCK: 'true',
+      },
     },
   }
 })

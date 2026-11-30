@@ -126,20 +126,25 @@ func loadReject(t *testing.T, db *tenantdb.DB, org, quote uuid.UUID) rejectColum
 	return q
 }
 
-// rfqStatus reads the parent RFQ's status — rejection must never move it.
-func rfqStatus(t *testing.T, db *tenantdb.DB, org, rfq uuid.UUID) string {
+// rfqPark reads the parent RFQ's status and review_reason — rejection
+// parks it NEEDS_REVIEW/QUOTE_REJECTED so the reprocess gate admits the
+// re-quote path (spec Reprocess: NEEDS_REVIEW is the reprocessable park).
+func rfqPark(t *testing.T, db *tenantdb.DB, org, rfq uuid.UUID) (status, reason string) {
 	t.Helper()
-	var s string
+	var r *string
 	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT status::text FROM app.rfq_requests WHERE id = $1`, rfq).Scan(&s)
+			`SELECT status::text, review_reason FROM app.rfq_requests WHERE id = $1`, rfq).Scan(&status, &r)
 	}))
-	return s
+	if r != nil {
+		reason = *r
+	}
+	return status, reason
 }
 
 // TestRejectHappyPath is the issue-#123 sequence end to end: one tx
-// flips the version REJECTED, stamps the trio and audits quote.rejected —
-// no job, no RFQ movement.
+// flips the version REJECTED, stamps the trio, audits quote.rejected and
+// parks the parent RFQ for repricing — no job enqueued.
 func TestRejectHappyPath(t *testing.T) {
 	db := testenv.Open(t)
 	rig := newRejectRig(t, db)
@@ -173,7 +178,39 @@ func TestRejectHappyPath(t *testing.T) {
 	assert.EqualValues(t, 1, meta["version"])
 
 	assert.Equal(t, 0, sendJobs(t, db, quote), "rejection never enqueues the send job")
-	assert.Equal(t, "READY", rfqStatus(t, db, org, rfq), "rejection never moves the RFQ")
+	status, reason := rfqPark(t, db, org, rfq)
+	assert.Equal(t, "NEEDS_REVIEW", status, "rejection parks the RFQ for repricing")
+	assert.Equal(t, "QUOTE_REJECTED", reason)
+}
+
+// TestRejectIdempotentPark: a re-reject is a no-op and must not re-park
+// the RFQ — after a reprocess already minted the replacement DRAFT, a
+// stray repeat of the old refusal leaves the RFQ alone.
+func TestRejectIdempotentPark(t *testing.T) {
+	db := testenv.Open(t)
+	rig := newRejectRig(t, db)
+	org := uuid.New()
+	testenv.SeedOrganization(t, org, "reject-park-idem")
+	user := seedUser(t)
+	seedMembership(t, org, user, platform.RoleOwner)
+	rfq := seedRfq(t, db, org)
+	quote := seedQuote(t, db, org, rfq, "DRAFT", pricingJSON(t, 100, 115), renderedKey(org))
+
+	require.Equal(t, http.StatusOK, rig.postReject(t, user, org, quote, rejectBody("too high")).Code)
+	// Simulate the reprocess the park enables: RFQ back to READY, the
+	// rejected version still history. Inside the tenant tx — rfq_requests
+	// is FORCE RLS, so a bare qp_migrator UPDATE matches zero rows.
+	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`UPDATE app.rfq_requests SET status = 'READY', review_reason = NULL WHERE id = $1`, rfq)
+		return err
+	}))
+
+	require.Equal(t, http.StatusOK, rig.postReject(t, user, org, quote, rejectBody("second thought")).Code,
+		"re-reject no-ops on the stored stamp")
+	status, reason := rfqPark(t, db, org, rfq)
+	assert.Equal(t, "READY", status, "the no-op never re-parks the RFQ")
+	assert.Equal(t, "", reason)
 }
 
 // TestRejectIdempotentNoOp: a re-reject of a REJECTED version returns the

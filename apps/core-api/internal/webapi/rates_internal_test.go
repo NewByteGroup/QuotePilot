@@ -254,7 +254,7 @@ func TestNetRateTablePageIntegration(t *testing.T) {
 	seedTariff(t, db, other, seedBatch(t, db, other, batchSeed{}),
 		tariffSeed{carrier: "Other", origin: "XXXXX", dest: "YYYYY", validFrom: day(-1), validTo: day(30)})
 
-	e := NewEndpoints(db, nil, nil, func() time.Time { return ratesNow })
+	e := NewEndpoints(db, nil, nil, nil, func() time.Time { return ratesNow })
 	var page authapi.NetRateTablePage
 	require.NoError(t, db.InTenantReadTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
 		var err error

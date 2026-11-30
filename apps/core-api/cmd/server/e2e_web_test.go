@@ -61,9 +61,10 @@ func e2eConfig() *platform.Config {
 // against — a real listener, not ServeHTTP shortcuts, so Transport,
 // RemoteAddr and cookie semantics all behave like the deployment.
 type e2eRig struct {
-	url string
-	db  *tenantdb.DB
-	cfg *platform.Config
+	url     string
+	db      *tenantdb.DB
+	cfg     *platform.Config
+	storage *platform.FakeStorage
 }
 
 // newE2ERig wires the surface exactly as run() does: the store over the
@@ -76,15 +77,16 @@ func newE2ERig(t *testing.T) *e2eRig {
 	t.Helper()
 	db := testenv.Open(t)
 	store := platform.NewStore(db.Pool())
+	storage := platform.NewFakeStorage()
 	cfg := e2eConfig()
 	inserter := insertOnlyRiverClient(t, db.Pool())
 	endpoints := buildEndpoints(cfg, db, store, enqueueAuthMail(inserter))
 	endpoints.Quotes = quotes.NewEndpoints(db, inserter)
-	endpoints.Web = webapi.NewEndpoints(db, store, cfg, time.Now)
+	endpoints.Web = webapi.NewEndpoints(db, store, storage, cfg, time.Now)
 	endpoints.Reprocessor = rfqs.NewEndpoints(db, inserter, reprocessMinInterval(), time.Now)
 	srv := httptest.NewServer(buildMux(cfg, store, auth.NewServer(endpoints), nil))
 	t.Cleanup(srv.Close)
-	return &e2eRig{url: srv.URL, db: db, cfg: cfg}
+	return &e2eRig{url: srv.URL, db: db, cfg: cfg, storage: storage}
 }
 
 // newE2EClient is one browser session: a jar'd client whose cookies
@@ -349,6 +351,70 @@ func (r *e2eRig) e2eAssertDetail404(t *testing.T, c *http.Client, rfq uuid.UUID)
 	assert.NotEmpty(t, body.Message, "issue #61: every error body carries display text")
 }
 
+// e2eAssertPdf reads the pinned render off the production-mounted binary
+// route and asserts the streamed bytes plus the two headers the web
+// preview decodes. seedE2EQuote pins key tenants/{org}/quotes/e2e_v1.pdf;
+// the bytes it points at are put here, not at seed time, so the storage
+// seam the handler reads is the one the test controls.
+func (r *e2eRig) e2eAssertPdf(t *testing.T, c *http.Client, org, rfq uuid.UUID) {
+	t.Helper()
+	key := "tenants/" + org.String() + "/quotes/e2e_v1.pdf"
+	pdf := []byte("%PDF-1.7 e2e render\n")
+	require.NoError(t, r.storage.Put(context.Background(), key, pdf))
+	resp := r.do(t, c, http.MethodGet, "/v1/quotes/"+rfq.String()+"/pdf", "")
+	require.Equal(t, http.StatusOK, resp.StatusCode, "the pdf route must stream on the production mux")
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, pdf, body)
+	assert.Equal(t, "application/pdf", resp.Header.Get("Content-Type"))
+	assert.Contains(t, resp.Header.Get("Content-Disposition"), "inline; filename=")
+	assert.Contains(t, resp.Header.Get("Content-Disposition"), ".pdf")
+	assert.Equal(t, "private, no-store", resp.Header.Get("Cache-Control"),
+		"cookie-authenticated bytes must never sit in a shared cache")
+	assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
+}
+
+// e2eAssertPdf404 asserts the binary route answers a foreign RFQ id with
+// the same uniform not_found as the detail — no byte, no differing error.
+func (r *e2eRig) e2eAssertPdf404(t *testing.T, c *http.Client, rfq uuid.UUID) {
+	t.Helper()
+	resp := r.do(t, c, http.MethodGet, "/v1/quotes/"+rfq.String()+"/pdf", "")
+	body := readJSON[authapi.Error](t, resp, http.StatusNotFound)
+	assert.Equal(t, authapi.ErrorCodeNotFound, body.Error)
+	assert.NotEmpty(t, body.Message, "issue #61: every error body carries display text")
+}
+
+// e2eAssertAttachmentContent seeds one attachment row plus its object and
+// reads the bytes back off the production-mounted content route — the
+// stored mime type and the inline disposition are the wire contract.
+func (r *e2eRig) e2eAssertAttachmentContent(t *testing.T, c *http.Client, org, rfq uuid.UUID) {
+	t.Helper()
+	var attID uuid.UUID
+	key := "tenants/" + org.String() + "/rfqs/" + rfq.String() + "/att-spec.pdf"
+	require.NoError(t, r.db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			INSERT INTO app.rfq_attachments
+				(organization_id, rfq_id, filename, storage_key, mime_type, size_bytes)
+			VALUES ($1, $2, 'spec.pdf', $3, 'application/pdf', 7)
+			RETURNING id`, org, rfq, key).Scan(&attID)
+	}))
+	require.NoError(t, r.storage.Put(context.Background(), key, []byte("pdf-ish")))
+	resp := r.do(t, c, http.MethodGet,
+		"/v1/rfqs/"+rfq.String()+"/attachments/"+attID.String()+"/content", "")
+	require.Equal(t, http.StatusOK, resp.StatusCode, "the content route must stream on the production mux")
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, []byte("pdf-ish"), body)
+	assert.Equal(t, "application/pdf", resp.Header.Get("Content-Type"))
+	assert.Equal(t, `inline; filename="spec.pdf"`, resp.Header.Get("Content-Disposition"))
+	assert.Empty(t, resp.Header.Get("Content-Security-Policy"),
+		"a PDF is a passive type — a blanket sandbox would break inline rendering in some browser PDF viewers")
+	assert.Equal(t, "private, no-store", resp.Header.Get("Cache-Control"))
+	assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
+}
+
 // e2eApproveQuote posts the approval and asserts the stored-stamp body
 // plus the S5 job the one-tx enqueue leaves queued in river_job — then
 // registers the cleanup that removes that row, the convention
@@ -414,6 +480,8 @@ func TestE2EWebHappyPath(t *testing.T) {
 	r.e2eSwitchOrg(t, client, org)
 	r.e2eAssertInbox(t, client, rfqID, 7001)
 	r.e2eAssertDetail(t, client, rfqID)
+	r.e2eAssertPdf(t, client, org, rfqID)
+	r.e2eAssertAttachmentContent(t, client, org, rfqID)
 	r.e2eApproveQuote(t, client, quoteID, userID)
 }
 
@@ -437,6 +505,7 @@ func TestE2EWebTenantIsolation(t *testing.T) {
 	r.e2eStampOrgCookie(t, client)
 	r.e2eAssertInboxEmpty(t, client)
 	r.e2eAssertDetail404(t, client, rfqA)
+	r.e2eAssertPdf404(t, client, rfqA)
 }
 
 // TestE2EWebUnauthenticated pins the uniform 401 on every protected route:
@@ -450,6 +519,8 @@ func TestE2EWebUnauthenticated(t *testing.T) {
 		"/v1/session",
 		"/v1/inbox/quotes",
 		"/v1/quotes/" + uuid.NewString(),
+		"/v1/quotes/" + uuid.NewString() + "/pdf",
+		"/v1/rfqs/" + uuid.NewString() + "/attachments/" + uuid.NewString() + "/content",
 	} {
 		r.e2eAssertUnauthenticated(t, bare, http.MethodGet, path)
 	}

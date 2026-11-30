@@ -551,14 +551,9 @@ func TestQuoteDetail(t *testing.T) {
 		subject: "FCL Santos-Hamburg", status: "READY", receivedAt: received,
 		rawText: &body, extraction: extractionFixture, confidence: strPtr("0.91"),
 	})
-	// One attachment row.
-	require.NoError(t, r.db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `
-			INSERT INTO app.rfq_attachments (organization_id, rfq_id, filename, storage_key, size_bytes)
-			VALUES ($1, $2, 'spec.pdf', $3, 2048)`,
-			org, rfq, "tenants/"+org.String()+"/rfqs/"+rfq.String()+"/spec.pdf")
-		return err
-	}))
+	// One attachment row, mime_type populated like an ingested mail part.
+	attID := seedAttachment(t, r.db, org, rfq, "spec.pdf",
+		"tenants/"+org.String()+"/rfqs/"+rfq.String()+"/spec.pdf", strPtr("application/pdf"), 2048)
 	version := seedQuote(t, r.db, org, rfq, "0.15", "9800.00", "11270.00", "0.91", pricingFixture(t), nil)
 
 	rec := r.get(t, uid, "/v1/quotes/"+rfq.String(), org.String())
@@ -598,6 +593,10 @@ func TestQuoteDetail(t *testing.T) {
 	require.Len(t, d.Email.Attachments, 1)
 	assert.Equal(t, "spec.pdf", d.Email.Attachments[0].FileName)
 	assert.Equal(t, 2048, d.Email.Attachments[0].SizeBytes)
+	assert.Equal(t, attID, uuid.UUID(d.Email.Attachments[0].ID),
+		"the content endpoint's attachment id rides the detail")
+	require.NotNil(t, d.Email.Attachments[0].MimeType)
+	assert.Equal(t, "application/pdf", *d.Email.Attachments[0].MimeType)
 
 	// Extraction list: sorted keys (customer_reference leads
 	// alphabetically), humanized labels, ATTACHMENT evidence still listed

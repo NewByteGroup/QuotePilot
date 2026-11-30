@@ -83,7 +83,10 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	riverClient, err := startJobs(ctx, db, admin, store, mailer, newReceiver(&cfg), newSender(&cfg), newStorage(), newOutboundFrom(&cfg), newAIEngine(&cfg), newRateFetcher(&cfg), cfg.AIEngineDevReferenceData)
+	// One object-storage binding serves the pipeline workers AND the web
+	// read surface — the render pins what the preview streams.
+	storage := newStorage()
+	riverClient, err := startJobs(ctx, db, admin, store, mailer, newReceiver(&cfg), newSender(&cfg), storage, newOutboundFrom(&cfg), newAIEngine(&cfg), newRateFetcher(&cfg), cfg.AIEngineDevReferenceData)
 	if err != nil {
 		return err
 	}
@@ -97,7 +100,7 @@ func run(ctx context.Context) error {
 	// like ingest.Inserter above); the web read surface joins it on the
 	// same generated mux.
 	endpoints.Quotes = quotes.NewEndpoints(db, riverClient)
-	endpoints.Web = webapi.NewEndpoints(db, store, &cfg, time.Now)
+	endpoints.Web = webapi.NewEndpoints(db, store, storage, &cfg, time.Now)
 	// The reprocess delegate joins the same generated mux — the River
 	// client stages the resumed stage's job inside its tenant tx.
 	endpoints.Reprocessor = rfqs.NewEndpoints(db, riverClient, reprocessMinInterval(), time.Now)
@@ -457,6 +460,15 @@ func buildMux(cfg *platform.Config, store *platform.Store, authSrv, inboxSrv htt
 	mux.Handle("GET /v1/inbox/quotes", platform.Correlation(
 		platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(authSrv))))
 	mux.Handle("GET /v1/quotes/{quoteId}", platform.Correlation(
+		platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(authSrv))))
+	// The two binary-content reads mount the detail's own chain — safe
+	// methods, so ResolveTenantDefault's first-membership fallback serves
+	// a fresh session and CheckOrigin stays unnecessary. The bytes stream
+	// server-side out of object storage; the browser never signs a
+	// storage URL.
+	mux.Handle("GET /v1/quotes/{quoteId}/pdf", platform.Correlation(
+		platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(authSrv))))
+	mux.Handle("GET /v1/rfqs/{rfqId}/attachments/{attachmentId}/content", platform.Correlation(
 		platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(authSrv))))
 	// POST /v1/rfqs/{id}/reprocess — spec section 4 "Reprocess": the
 	// review queue's release action. The same chain approve mounts —

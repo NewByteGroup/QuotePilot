@@ -97,6 +97,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/quotes/{quoteId}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The current quote version's rendered PDF (preview/download)
+         * @description `quoteId` means exactly what it means in `GET
+         *     /v1/quotes/{quoteId}`: the RFQ's id (`app.rfq_requests.id` — the
+         *     inbox item id, stable across quote versions), NOT a quote version
+         *     id. The PDF served is the current (latest) version's pinned
+         *     render — `app.quotes.pdf_storage_key` of the newest version.
+         *
+         *     The bytes are streamed from object storage server-side: core-api
+         *     reads the pinned key and copies the object onto the response, so
+         *     the web client never touches storage and no storage credential or
+         *     signed URL ever crosses the wire. `Content-Disposition` is
+         *     `inline; filename="<quote_number>.pdf"` (RFC 6266-quoted) so the
+         *     browser previews the quote under its number; `Content-Type` is
+         *     always `application/pdf`.
+         *
+         *     An unknown or other-tenant id gets the same uniform 404 as the
+         *     detail endpoint — RLS makes the row invisible. A quote that
+         *     exists but whose current version still pins no `pdf_storage_key`
+         *     (the render has not landed) is the recoverable 409
+         *     `quote_not_rendered` — the same code approve uses, so the client
+         *     can retry once the render finishes.
+         */
+        get: operations["getQuotePdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rfqs/{rfqId}/attachments/{attachmentId}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One email attachment's bytes (preview/download)
+         * @description `rfqId` is the RFQ's id (`app.rfq_requests.id` — the same value
+         *     the inbox and the audit detail call `quoteId`) and
+         *     `attachmentId` is the `app.rfq_attachments.id` the detail's
+         *     `EmailAttachment.id` carries.
+         *
+         *     The bytes are streamed from object storage server-side: core-api
+         *     reads the row's `storage_key` and copies the object onto the
+         *     response, so the web client never touches storage and no storage
+         *     credential or signed URL ever crosses the wire. The served
+         *     `Content-Type` is the attachment's stored `mime_type` —
+         *     attacker-controlled metadata the mail declared, never verified
+         *     against the bytes — validated before it reaches the header, with
+         *     `application/octet-stream` as the fallback when the column is
+         *     NULL, empty, unparseable or header-unsafe (the contract can only
+         *     name the fallback). `Content-Disposition` is `inline` with the
+         *     original filename, RFC 6266/5987-encoded so a hostile or
+         *     non-ASCII filename cannot break header quoting.
+         *
+         *     The uniform 404 covers every miss indistinguishably: an unknown
+         *     or other-tenant RFQ id, an unknown or other-tenant attachment id,
+         *     and an attachment that belongs to a different RFQ — RLS makes
+         *     cross-tenant rows invisible and the rfq_id join condition makes
+         *     foreign-RFQ rows invisible, so nothing in the response reveals
+         *     which case it was.
+         */
+        get: operations["getRfqAttachmentContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/rates/net-rate-tables": {
         parameters: {
             query?: never;
@@ -528,7 +610,23 @@ export interface components {
             highlight: "none" | "extracted" | "inferred";
         };
         EmailAttachment: {
+            /**
+             * Format: uuid
+             * @description `app.rfq_attachments.id` — the attachment half of the path of
+             *     `GET /v1/rfqs/{rfqId}/attachments/{attachmentId}/content`
+             *     (the RFQ half is the detail's own quoteId).
+             */
+            id: string;
             fileName: string;
+            /**
+             * @description The MIME type the inbound mail declared; null when the mail
+             *     carried none. It is attacker-controlled metadata, never
+             *     verified against the bytes — the content endpoint validates
+             *     it before it reaches a header, with `application/octet-stream`
+             *     as the fallback when it is null, empty, unparseable or
+             *     header-unsafe.
+             */
+            mimeType: string | null;
             sizeBytes: number;
         };
         ExtractedField: {
@@ -971,6 +1069,91 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getQuotePdf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description RFQ UUID (`app.rfq_requests.id` — see operation description). */
+                quoteId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The rendered PDF bytes of the current pinned version,
+             *     streamed from object storage.
+             */
+            200: {
+                headers: {
+                    /** @description `inline; filename="<quote_number>.pdf"` — the quote number, RFC 6266-quoted. */
+                    "Content-Disposition"?: string;
+                    /** @description `private, no-store` — cookie-authenticated bytes are otherwise heuristically cacheable by shared caches. */
+                    "Cache-Control"?: string;
+                    /** @description `nosniff` — the declared pdf media type is authoritative. */
+                    "X-Content-Type-Options"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description `quote_not_rendered` — the quote exists but its current version still pins no `pdf_storage_key`: the render has not landed yet, so retry once it finishes. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getRfqAttachmentContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description RFQ UUID (`app.rfq_requests.id`). */
+                rfqId: string;
+                /** @description Attachment UUID (`app.rfq_attachments.id`). */
+                attachmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The attachment bytes, streamed from object storage under the
+             *     validated stored `mime_type` (`application/octet-stream` when
+             *     the row carries none or the stored value cannot safely reach
+             *     a header).
+             */
+            200: {
+                headers: {
+                    /** @description `inline` with the original filename, RFC 6266/5987-encoded. */
+                    "Content-Disposition"?: string;
+                    /** @description `private, no-store` — cookie-authenticated bytes are otherwise heuristically cacheable by shared caches. */
+                    "Cache-Control"?: string;
+                    /** @description `nosniff` — the stored mime type is authoritative; the browser must not second-guess it into something scriptable. */
+                    "X-Content-Type-Options"?: string;
+                    /** @description `sandbox; default-src 'none'` — emitted only when the served `Content-Type` is a browser-active document type (`text/html`, `image/svg+xml`, `application/xhtml+xml`, `text/xml`, `application/xml` or any `+xml` suffix type): inline markup must never execute script in the core-api origin where the session cookies are first-party. Passive types (PDF, images, plain text, the octet-stream fallback) omit the header. */
+                    "Content-Security-Policy"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
         };
     };
     listNetRateTables: {

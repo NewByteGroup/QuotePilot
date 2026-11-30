@@ -1,3 +1,4 @@
+import { http as untypedHttp, HttpResponse } from 'msw'
 import { createOpenApiHttp } from 'openapi-msw'
 import type { paths } from '@quotepilot/contracts/web-api'
 
@@ -23,9 +24,28 @@ import {
   buildPricingRules,
   buildRepairOverview,
 } from './platform-fixtures'
-import { buildQuoteDetail } from './quote-detail-fixtures'
+import { buildQuoteDetail, mockQuotePdfReady } from './quote-detail-fixtures'
 
 const http = createOpenApiHttp<paths>({ baseUrl: API_BASE_URL })
+
+// A minimal valid one-page PDF (558 bytes): the preview dialog renders a real
+// document in the browser demo and tests exercise actual binary bytes.
+const MOCK_PDF_LITERAL =
+  '%PDF-1.4\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>\nendobj\n4 0 obj\n<</Length 51>>\nstream\nBT /F1 18 Tf 72 720 Td (QuotePilot mock PDF) Tj ET\nendstream\nendobj\n5 0 obj\n<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>\nendobj\nxref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000054 00000 n \n0000000105 00000 n \n0000000217 00000 n \n0000000315 00000 n \ntrailer\n<</Size 6/Root 1 0 R>>\nstartxref\n378\n%%EOF\n'
+const MOCK_PDF_BYTES = new TextEncoder().encode(MOCK_PDF_LITERAL)
+
+// Binary bodies fight the typed response helper (the contract models
+// `format: binary` as string), so the bytes go through response.untyped —
+// same shape core-api streams: inline disposition plus the stored mime type.
+function pdfFileResponse(fileName: string, mimeType: string): Response {
+  return new Response(MOCK_PDF_BYTES, {
+    status: 200,
+    headers: {
+      'Content-Type': mimeType,
+      'Content-Disposition': `inline; filename="${fileName}"`,
+    },
+  })
+}
 
 function matchesSearch(quote: Schemas['InboxQuote'], search: string): boolean {
   const needle = search.trim().toLowerCase()
@@ -231,6 +251,64 @@ const coreWorkflowHandlers = [
     }
     return response(200).json(buildQuoteDetail(quote, session.organization))
   }),
+  http.post('/v1/rfqs/{id}/reprocess', ({ params, response }) => {
+    const quote = organizationQuotes(new Date()).find((item) => item.id === params.id)
+    if (!quote) {
+      return response(404).json({ error: 'not_found', message: 'RFQ not found' })
+    }
+    if (quote.status === 'awaiting_review') {
+      return response(202).json({ status: 'accepted', resumed_stage: 'rfq_price' })
+    }
+    const detail = buildQuoteDetail(quote, session.organization)
+    if (
+      quote.status === 'ready_to_send' &&
+      detail.approval.quoteVersionId !== null &&
+      !detail.approval.pdfReady
+    ) {
+      return response(202).json({ status: 'accepted', resumed_stage: 'rfq_render' })
+    }
+    return response(409).json({
+      error: 'rfq_not_parked',
+      message: 'RFQ is not parked',
+      status: quote.status.toUpperCase(),
+    })
+  }),
+  // Binary endpoints drop the contract wrapper (it models `format: binary` as
+  // a JSON-string body type) and use plain MSW, same as the auth routes —
+  // path params switch to MSW's `:param` syntax with the full API base URL.
+  untypedHttp.get(`${API_BASE_URL}/v1/quotes/:quoteId/pdf`, ({ params }) => {
+    const quote = organizationQuotes(new Date()).find((item) => item.id === params.quoteId)
+    if (!quote) {
+      return HttpResponse.json({ error: 'not_found', message: 'Quote not found' }, { status: 404 })
+    }
+    if (!mockQuotePdfReady(quote)) {
+      return HttpResponse.json(
+        { error: 'quote_not_rendered', message: 'The quote render has not landed yet' },
+        { status: 409 },
+      )
+    }
+    return pdfFileResponse(`${quote.rfqNumber}.pdf`, 'application/pdf')
+  }),
+  untypedHttp.get(
+    `${API_BASE_URL}/v1/rfqs/:rfqId/attachments/:attachmentId/content`,
+    ({ params }) => {
+      const quote = organizationQuotes(new Date()).find((item) => item.id === params.rfqId)
+      // The detail fixture is the only source of attachment rows the mock has:
+      // an id it never issued is the same uniform 404 as an unknown RFQ.
+      const attachment = quote
+        ? buildQuoteDetail(quote, session.organization).email.attachments.find(
+            (item) => item.id === params.attachmentId,
+          )
+        : undefined
+      if (!attachment) {
+        return HttpResponse.json(
+          { error: 'not_found', message: 'Attachment not found' },
+          { status: 404 },
+        )
+      }
+      return pdfFileResponse(attachment.fileName, attachment.mimeType ?? 'application/octet-stream')
+    },
+  ),
 ]
 
 const remainingHandlers = [

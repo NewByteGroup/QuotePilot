@@ -200,7 +200,7 @@ func newPricingRig(t *testing.T) *pricingRig {
 		platform.NewLimiter(30, time.Hour, time.Now),
 		platform.NewLimiter(5, time.Hour, time.Now),
 		time.Now)
-	endpoints.Web = NewEndpoints(db, store, cfg, time.Now)
+	endpoints.Web = NewEndpoints(db, store, nil, cfg, time.Now)
 	srv := auth.NewServer(endpoints)
 	guard := func(h http.Handler) http.Handler {
 		return platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(h))

@@ -245,10 +245,12 @@ func emailBody(rfq detailRow) *string {
 }
 
 // emailAttachments lists the RFQ's stored attachments — metadata only;
-// the bytes stay in object storage.
+// the bytes stay in object storage, fetched per attachment through GET
+// /v1/rfqs/{rfqId}/attachments/{attachmentId}/content whose id half the
+// row carries here.
 func emailAttachments(ctx context.Context, tx pgx.Tx, rfqID uuid.UUID) ([]authapi.EmailAttachment, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT filename, coalesce(size_bytes, 0)
+		SELECT id, filename, mime_type, coalesce(size_bytes, 0)
 		FROM app.rfq_attachments WHERE rfq_id = $1
 		ORDER BY created_at, id`, rfqID)
 	if err != nil {
@@ -258,7 +260,7 @@ func emailAttachments(ctx context.Context, tx pgx.Tx, rfqID uuid.UUID) ([]authap
 	out := []authapi.EmailAttachment{}
 	for rows.Next() {
 		var a authapi.EmailAttachment
-		if err := rows.Scan(&a.FileName, &a.SizeBytes); err != nil {
+		if err := rows.Scan(&a.ID, &a.FileName, &a.MimeType, &a.SizeBytes); err != nil {
 			return nil, fmt.Errorf("webapi: detail: attachment scan: %w", err)
 		}
 		out = append(out, a)

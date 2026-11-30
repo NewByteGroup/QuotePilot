@@ -94,6 +94,56 @@ export function useQuoteDetail(quoteId: string) {
   })
 }
 
+// The two binary documents the audit screen previews: the rendered quote PDF
+// pinned on the current version, or one original email attachment. `rfqId` is
+// the same uuid the web app calls quoteId (contract of
+// GET /v1/rfqs/{rfqId}/attachments/{attachmentId}/content).
+export type PdfDocumentSource =
+  { kind: 'quote'; quoteId: string } | { kind: 'attachment'; rfqId: string; attachmentId: string }
+
+async function fetchPdfDocument(
+  source: PdfDocumentSource,
+  organizationId: string | undefined,
+): Promise<Blob> {
+  const header = { 'X-Organization-Id': organizationId }
+  if (source.kind === 'quote') {
+    return unwrap(
+      'GET /v1/quotes/{quoteId}/pdf',
+      await coreClient.GET('/v1/quotes/{quoteId}/pdf', {
+        params: { header, path: { quoteId: source.quoteId } },
+        parseAs: 'blob',
+      }),
+    )
+  }
+  return unwrap(
+    'GET /v1/rfqs/{rfqId}/attachments/{attachmentId}/content',
+    await coreClient.GET('/v1/rfqs/{rfqId}/attachments/{attachmentId}/content', {
+      params: { header, path: { rfqId: source.rfqId, attachmentId: source.attachmentId } },
+      parseAs: 'blob',
+    }),
+  )
+}
+
+// Fetches the PDF bytes as a Blob for the preview dialog. Blobs are not plain
+// objects, so React Query's structural sharing cannot keep identity across a
+// refetch — every refetch would hand the viewer a new object and reload it
+// mid-read. The dialog therefore fetches fresh on each open (gcTime 0 drops
+// the cache when it closes) and never automatically refetches while it stays
+// open. Retrying deterministic content errors such as 404/409 only multiplies
+// binary downloads, so the error state offers a manual retry instead.
+export function usePdfDocument(source: PdfDocumentSource) {
+  const organizationId = useSession().data?.organization.id
+  return useQuery({
+    queryKey: ['pdf-document', organizationId, source],
+    queryFn: () => fetchPdfDocument(source, organizationId),
+    enabled: Boolean(organizationId),
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+}
+
 function useDemoCompanyContext() {
   const organizationId = useSession().data?.organization.id
   return {
