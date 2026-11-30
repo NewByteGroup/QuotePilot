@@ -67,11 +67,15 @@ func (i Incoterm) known() bool {
 type Category string
 
 const (
-	CategoryIntlFreight        Category = "INTL_FREIGHT"
-	CategoryOriginCharges      Category = "ORIGIN_CHARGES"
-	CategoryTerminalStorage    Category = "TERMINAL_STORAGE_THC"
-	CategoryCustomsDispatch    Category = "CUSTOMS_DISPATCH"
-	CategorySurcharge          Category = "SURCHARGE"
+	CategoryIntlFreight     Category = "INTL_FREIGHT"
+	CategoryOriginCharges   Category = "ORIGIN_CHARGES"
+	CategoryTerminalStorage Category = "TERMINAL_STORAGE_THC"
+	CategoryCustomsDispatch Category = "CUSTOMS_DISPATCH"
+	CategorySurcharge       Category = "SURCHARGE"
+	// INSURANCE and DESTINATION_CHARGES serve the export matrix's blocks
+	// C and D (spec 2026-11-28 §export): the declared international
+	// insurance premium and the destination-side charges (incl. DDP
+	// duties). Import rows never carry them.
 	CategoryInsurance          Category = "INSURANCE"
 	CategoryDestinationCharges Category = "DESTINATION_CHARGES"
 )
@@ -93,8 +97,9 @@ const (
 
 // payloadGroup maps a line category to its customer-facing payload
 // group: INTL_FREIGHT stands alone; every local charge — origin
-// charges, terminal/storage, customs dispatch and carrier surcharges —
-// lands in LOCAL_FEES. No category maps to SERVICE_TAXES yet.
+// charges, terminal/storage, customs dispatch, carrier surcharges, and
+// the export-only insurance and destination blocks — lands in
+// LOCAL_FEES. No category maps to SERVICE_TAXES yet.
 func payloadGroup(cat Category) PayloadGroup {
 	if cat == CategoryIntlFreight {
 		return GroupInternationalFreight
@@ -159,10 +164,15 @@ const (
 	ReasonMissingCargoValue      Reason = "MISSING_CARGO_VALUE"
 	ReasonMissingCustomsFX       Reason = "MISSING_CUSTOMS_FX"
 	ReasonMissingDeclaredFreight Reason = "MISSING_DECLARED_FREIGHT"
-	ReasonNoUsableOffer          Reason = "NO_USABLE_OFFER"
-	ReasonExportMatrixOpen       Reason = "EXPORT_MATRIX_OPEN"
-	ReasonSeaIncotermOnAir       Reason = "SEA_INCOTERM_ON_AIR"
-	ReasonModalOutOfMVP          Reason = "MODAL_OUT_OF_MVP"
+	// MISSING_DECLARED_INSURANCE fires when the export matrix opens
+	// block C (CIF/CIP/D-family) but Input.DeclaredInsurance is nil.
+	ReasonMissingDeclaredInsurance Reason = "MISSING_DECLARED_INSURANCE"
+	ReasonNoUsableOffer            Reason = "NO_USABLE_OFFER"
+	// Deprecated: export RFQs price through exportMatrix since spec
+	// 2026-11-28; the const stays for readers of pre-matrix outputs.
+	ReasonExportMatrixOpen Reason = "EXPORT_MATRIX_OPEN"
+	ReasonSeaIncotermOnAir Reason = "SEA_INCOTERM_ON_AIR"
+	ReasonModalOutOfMVP    Reason = "MODAL_OUT_OF_MVP"
 )
 
 // reasonMissingTariffGroup reports a required group that produced no
@@ -193,6 +203,18 @@ const (
 	AssumptionTaxesExcluded       Assumption = "TAXES_EXCLUDED"
 	AssumptionDDPNothingPayable   Assumption = "DDP_NOTHING_PAYABLE"
 	AssumptionOfferStrictCoverage Assumption = "OFFER_STRICT_COVERAGE"
+	// Export matrix assumptions (spec 2026-11-28):
+	// EXPORTER_PAYABLE_NONE marks the EXW early completion — the
+	// exporter sells goods only and owes no cost block.
+	AssumptionExporterPayableNone Assumption = "EXPORTER_PAYABLE_NONE"
+	// EXPORT_PRE_CARRIAGE_IN_SCOPE records that a pre-carriage-coded
+	// row priced into block A — factory pickup (coleta) is inside the
+	// exporter's origin scope for export, unlike import.
+	AssumptionExportPreCarriage Assumption = "EXPORT_PRE_CARRIAGE_IN_SCOPE"
+	// EXPORT_DUTIES_AS_DESTINATION marks DDP export: destination import
+	// duties are modeled as DESTINATION_CHARGE rows inside block D —
+	// there is no separate duty estimation (spec out-of-scope).
+	AssumptionExportDutiesAsDestination Assumption = "EXPORT_DUTIES_AS_DESTINATION"
 )
 
 // Line flag vocabulary (spec §9), applied to Line.Flags.

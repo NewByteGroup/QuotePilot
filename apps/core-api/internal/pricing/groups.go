@@ -116,9 +116,22 @@ func equipmentMatches(chargeEquipment, requested string) bool {
 // its own line. Pre-carriage codes are out of MVP and drop here; the
 // audit warning is emitted once up front in preCarriageSkips.
 func fixedFeeCands(cat Category, fees []FixedFee, fxr *fxResolver) []candLine {
+	return scopedFixedFees(cat, fees, fxr, false)
+}
+
+// exportFixedFeeCands is fixedFeeCands for export block A: coleta codes
+// belong to the exporter's origin scope (spec 2026-11-28 §4), so the
+// pre-carriage drop does not apply.
+func exportFixedFeeCands(cat Category, fees []FixedFee, fxr *fxResolver) []candLine {
+	return scopedFixedFees(cat, fees, fxr, true)
+}
+
+// scopedFixedFees collects fixed fees of one line category; the
+// pre-carriage drop applies unless the caller's pool keeps those codes.
+func scopedFixedFees(cat Category, fees []FixedFee, fxr *fxResolver, includePreCarriage bool) []candLine {
 	out := make([]candLine, 0, len(fees))
 	for _, f := range fees {
-		if f.Category != cat || isPreCarriage(f.ChargeCode) {
+		if f.Category != cat || (!includePreCarriage && isPreCarriage(f.ChargeCode)) {
 			continue
 		}
 		c := toFixedFeeCand(f)

@@ -230,15 +230,13 @@ func (w *RfqPriceWorker) parkIncomplete(ctx context.Context, tx pgx.Tx, args Pri
 }
 
 // parkReasonFor maps the engine's INCOMPLETE reasons onto the
-// review_reason vocabulary: EXPORT and the missing/stale tariff split
-// are dedicated codes; everything else is the generic PRICING_INCOMPLETE.
+// review_reason vocabulary: the missing/stale tariff split is a
+// dedicated code; everything else is the generic PRICING_INCOMPLETE.
+// EXPORT_MATRIX_OPEN is unreachable since spec 2026-11-28 — the
+// exportMatrix prices export RFQs now — but ReviewReasonExportMatrixOpen
+// stays valid for RFQs parked before the matrix landed.
 func (w *RfqPriceWorker) parkReasonFor(ctx context.Context, tx pgx.Tx, in pricing.Input, out pricing.Output) (ReviewReason, error) {
-	for _, r := range out.Reasons {
-		if r == pricing.ReasonExportMatrixOpen {
-			return ReviewReasonExportMatrixOpen, nil
-		}
-	}
-	groups := missingTariffGroups(in.Modal, out.Reasons)
+	groups := missingTariffGroups(in.Direction, in.Modal, out.Reasons)
 	if len(groups) > 0 {
 		missing, err := anyTariffGroupEmpty(ctx, tx, in, groups)
 		if err != nil {

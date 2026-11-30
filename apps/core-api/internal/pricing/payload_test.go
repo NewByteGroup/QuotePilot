@@ -142,12 +142,14 @@ func TestPayload_IncompleteStillCarriesGroups(t *testing.T) {
 }
 
 // Early exits normalize Groups to an empty slice so the serialized
-// payload is deterministic — "groups":[] for EXPORT and DDP alike.
+// payload is deterministic — "groups":[] for EXW export and DDP import
+// alike.
 func TestPayload_EarlyExitSerializesEmptyGroups(t *testing.T) {
-	for _, name := range []string{"EXPORT", "DDP"} {
+	for _, name := range []string{"EXW_EXPORT", "DDP"} {
 		in := fobFCLInput()
-		if name == "EXPORT" {
+		if name == "EXW_EXPORT" {
 			in.Direction = DirectionExport
+			in.Incoterm = IncotermEXW
 		} else {
 			in.Incoterm = IncotermDDP
 		}

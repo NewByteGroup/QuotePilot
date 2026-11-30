@@ -199,20 +199,20 @@ func TestRateRequestHashStableAcrossDays(t *testing.T) {
 // to the private_tariffs charge_category the group draws from — freight
 // is modal-dependent; pass-through groups map to their charge category.
 func TestMissingGroupCategory(t *testing.T) {
-	got, ok := missingGroupCategory(pricing.ModalFCL, string(pricing.CategoryIntlFreight))
-	assert.True(t, ok)
-	assert.Equal(t, pricing.ChargeOceanFreight, got)
-	got, ok = missingGroupCategory(pricing.ModalAIR, string(pricing.ChargeAirFreight))
-	assert.True(t, ok)
-	assert.Equal(t, pricing.ChargeAirFreight, got)
-	got, ok = missingGroupCategory(pricing.ModalFCL, string(pricing.CategoryOriginCharges))
-	assert.True(t, ok)
-	assert.Equal(t, pricing.ChargeOriginCharge, got)
-	got, ok = missingGroupCategory(pricing.ModalFCL, string(pricing.CategoryCustomsDispatch))
-	assert.True(t, ok)
-	assert.Equal(t, pricing.ChargeCustoms, got)
-	_, ok = missingGroupCategory(pricing.ModalFCL, "NOT_A_GROUP")
-	assert.False(t, ok)
+	got := missingGroupCategories(pricing.DirectionImport, pricing.ModalFCL, string(pricing.CategoryIntlFreight))
+	assert.Equal(t, []pricing.ChargeCategory{pricing.ChargeOceanFreight}, got)
+	got = missingGroupCategories(pricing.DirectionImport, pricing.ModalAIR, string(pricing.ChargeAirFreight))
+	assert.Equal(t, []pricing.ChargeCategory{pricing.ChargeAirFreight}, got)
+	got = missingGroupCategories(pricing.DirectionImport, pricing.ModalFCL, string(pricing.CategoryOriginCharges))
+	assert.Equal(t, []pricing.ChargeCategory{pricing.ChargeOriginCharge}, got)
+	got = missingGroupCategories(pricing.DirectionExport, pricing.ModalFCL, string(pricing.CategoryOriginCharges))
+	assert.Equal(t, []pricing.ChargeCategory{pricing.ChargeOriginCharge, pricing.ChargeCustoms, pricing.ChargeTerminal}, got)
+	got = missingGroupCategories(pricing.DirectionImport, pricing.ModalFCL, string(pricing.CategoryCustomsDispatch))
+	assert.Equal(t, []pricing.ChargeCategory{pricing.ChargeCustoms}, got)
+	got = missingGroupCategories(pricing.DirectionExport, pricing.ModalFCL, string(pricing.CategoryDestinationCharges))
+	assert.Equal(t, []pricing.ChargeCategory{pricing.ChargeDestinationCharge}, got)
+	got = missingGroupCategories(pricing.DirectionImport, pricing.ModalFCL, "NOT_A_GROUP")
+	assert.Empty(t, got)
 }
 
 // TestBuildShipmentHappyFields: the assembled Input reads the extraction

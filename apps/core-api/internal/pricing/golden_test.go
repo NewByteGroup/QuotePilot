@@ -296,16 +296,26 @@ func TestGolden_DDP_EmptyCompleteQuote(t *testing.T) {
 	}
 }
 
-// Spec §10 case 8: export RFQs are INCOMPLETE with EXPORT_MATRIX_OPEN.
-func TestGolden_ExportIsIncomplete(t *testing.T) {
-	in := fobFCLInput()
-	in.Direction = DirectionExport
-	out := mustPrice(t, in)
-	if out.Status != StatusIncomplete || len(out.Reasons) != 1 || out.Reasons[0] != ReasonExportMatrixOpen {
-		t.Fatalf("EXPORT must be INCOMPLETE{EXPORT_MATRIX_OPEN}: %+v", out)
+// Spec 2026-11-28 export matrix: a complete FOB export prices only
+// block A — stray freight/surcharge rows are the buyer's, never lines —
+// and the audit surface carries no import-flavored assumption.
+func TestGolden_ExportFOBPricesOriginBlockOnly(t *testing.T) {
+	out := mustComplete(t, fobExportInput())
+	if len(out.Lines) != 3 {
+		t.Fatalf("FOB export prices the three block-A rows: %+v", out.Lines)
 	}
-	if len(out.Lines) != 0 {
-		t.Fatalf("no lines for export: %+v", out.Lines)
+	for _, l := range out.Lines {
+		if l.Category != CategoryOriginCharges {
+			t.Fatalf("every export FOB line is ORIGIN_CHARGES: %+v", l)
+		}
+	}
+	if hasAssumption(out, AssumptionImportMatrixOnly) {
+		t.Fatal("export must not carry IMPORT_MATRIX_ONLY")
+	}
+	for _, a := range []Assumption{AssumptionTaxesExcluded, AssumptionNoInsuranceLine} {
+		if !hasAssumption(out, a) {
+			t.Fatalf("missing assumption %s in %v", a, out.Assumptions)
+		}
 	}
 }
 

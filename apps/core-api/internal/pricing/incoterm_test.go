@@ -3,8 +3,9 @@ package pricing
 import "testing"
 
 // Task 2 (spec §3): the import Incoterm matrix decides which cost
-// groups the requesting customer owes. EXPORT, LCL and sea-incoterms on
-// air exit early with reasons; DDP completes with zero lines.
+// groups the requesting customer owes. LCL and sea-incoterms on air
+// exit early with reasons; DDP completes with zero lines; EXPORT routes
+// to exportMatrix (spec 2026-11-28).
 
 func requireGroups(t *testing.T, in Input, want groups) {
 	t.Helper()
@@ -69,12 +70,40 @@ func TestRequiredGroups_DDPSkipsEverything(t *testing.T) {
 	}
 }
 
-func TestRequiredGroups_ExportIsIncomplete(t *testing.T) {
+// EXPORT routes to its own matrix (spec 2026-11-28): it no longer exits
+// early, EXW completes with nothing payable, and the shared modal and
+// sea-on-air gates apply in this direction too.
+func TestRequiredGroups_ExportRoutesToExportMatrix(t *testing.T) {
 	in := fobFCLInput()
 	in.Direction = DirectionExport
+	requireGroups(t, in, groups{origin: true})
+
+	in.Incoterm = IncotermEXW
+	g, early := requiredGroups(in)
+	if early == nil || !early.exw {
+		t.Fatalf("export EXW must exit early as nothing payable: %+v", early)
+	}
+	if g != nil {
+		t.Fatal("export EXW must not return a group set")
+	}
+}
+
+func TestRequiredGroups_ExportSharedGatesStillApply(t *testing.T) {
+	in := fobFCLInput()
+	in.Direction = DirectionExport
+	in.Modal = ModalLCL
 	_, early := requiredGroups(in)
-	if early == nil || early.reason != ReasonExportMatrixOpen {
-		t.Fatalf("EXPORT must exit with EXPORT_MATRIX_OPEN, got %+v", early)
+	if early == nil || early.reason != ReasonModalOutOfMVP {
+		t.Fatalf("export LCL must exit with MODAL_OUT_OF_MVP, got %+v", early)
+	}
+
+	in = fobFCLInput()
+	in.Direction = DirectionExport
+	in.Modal = ModalAIR
+	in.ContainerCount = 0 // FOB is sea-only on air.
+	_, early = requiredGroups(in)
+	if early == nil || early.reason != ReasonSeaIncotermOnAir {
+		t.Fatalf("export FOB on AIR must exit with SEA_INCOTERM_ON_AIR, got %+v", early)
 	}
 }
 
