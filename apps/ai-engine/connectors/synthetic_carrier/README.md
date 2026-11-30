@@ -13,10 +13,14 @@ quantity 1-1000, a bounded `ready_date`) before any catalog lookup; wire
 values outside the catalog fail validation during `search` rather than
 reaching a lookup.
 
-Money on the wire is a decimal string: `amount` serializes as a plain
-decimal string and JSON numbers are rejected at the model boundary. Core
-owns LIVE/MIRROR source labeling. This connector is offline test data only —
-it is not wired into any HTTP path and must never serve as a LIVE fallback.
+Money on the wire is a decimal string: `amount` serializes as a positive
+plain decimal string and JSON numbers are rejected at the model boundary.
+Core owns LIVE/MIRROR source labeling.
+
+**Offline only — never a LIVE fallback.** This provider fabricates
+deterministic answers from literal catalogs; wiring it behind the S3a route
+would let Core's `LiveFetcher` label fabricated data as LIVE. It exists for
+tests and local development only.
 
 ## Usage
 

@@ -440,7 +440,7 @@ dedicated column Pedro approves at the next migration.
 |---|---|---|
 | P1 | Job envelope + S1 `rfq_ingest` (Resend Receiving client, R2 put, receipt→rfq promote) | R2 credentials config ☐ |
 | P2 | S2 `rfq_extract` (ai-engine classify/extract seam, contract validation, confidence gate, `review_reason` parking) | extraction contract in `packages/contracts` ☐ Pedro approval; migration ☐ Pedro approval: `rfq_requests.review_reason` (plain text) |
-| P3 | S3a `rfq_fetch_rates` (connector interface, three outcomes) + S3b `rfq_price` (provenance, `review_reason` parking for export and missing/stale tariff, never-silent-fallback test) + `POST /rfqs/{id}/reprocess` — one PR per behavior, the migration first | `internal/pricing` is implemented (import-only); migration ☐ Pedro approval: `carrier_offers` outcome/`request_hash`/unique key/`source`/nullable content + CHECK; offer contract in `packages/contracts` ☐ |
+| P3 | S3a `rfq_fetch_rates` (connector interface, three outcomes) + S3b `rfq_price` (provenance, `review_reason` parking for export and missing/stale tariff, never-silent-fallback test) + `POST /rfqs/{id}/reprocess` — one PR per behavior, the migration first | `internal/pricing` is implemented (import-only); migration ☐ Pedro approval: `carrier_offers` outcome/`request_hash`/unique key/`source`/nullable content + CHECK; offer contract in `packages/contracts` ☑ ratified in #73 (positive decimal strings, carrier-owned validity, Core-owned LIVE/MIRROR; the CMA live binding stays disabled until net weight per container and carrier-charge coverage are resolved) |
 | P4 | S4 `rfq_render` → `READY` | render endpoint contract ☐ |
 | P5 | `POST /quotes/{id}/approve` + S5 `quote_send` → `APPROVED_SENT` | — |
 | P6+ | Deferred items above | — |
@@ -492,4 +492,7 @@ Still open:
 - ☐ **Export matrix mechanics** — RFC-001 questions 13–15 with the pilot
   companies (16 resolved); when answered, `internal/pricing` gains a real
   export path and `EXPORT_MATRIX_OPEN` stops being emitted (S3b).
-- ☐ Carrier offer wire contract in `packages/contracts` (P3).
+- ~~Carrier offer wire contract in `packages/contracts` (P3).~~ **Resolved
+  in #73:** positive decimal-string amounts, carrier-owned validity,
+  Core-owned LIVE/MIRROR. The CMA live binding remains disabled until net
+  weight per container and carrier-charge coverage are resolved.
