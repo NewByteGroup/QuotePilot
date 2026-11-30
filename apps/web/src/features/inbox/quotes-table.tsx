@@ -66,7 +66,7 @@ export function QuotesTable({ quotes, totalCount, now }: QuotesTableProps) {
             <TableHead>Rota</TableHead>
             <TableHead>Modal</TableHead>
             <TableHead>Status</TableHead>
-            <TableHead className="text-right">Valor estimado</TableHead>
+            <TableHead className="text-right">Equivalente em USD</TableHead>
             <TableHead className="text-right">Confiança</TableHead>
             <TableHead className="text-right">SLA</TableHead>
             <TableHead className="pr-4 text-right">Recebido</TableHead>
@@ -114,7 +114,15 @@ export function QuotesTable({ quotes, totalCount, now }: QuotesTableProps) {
                 <StatusBadge status={quote.status} />
               </TableCell>
               <TableCell className="text-right font-semibold">
-                {quote.estimatedTotal ? formatMoney(quote.estimatedTotal) : <Dash />}
+                {quote.usdTotal ? (
+                  formatMoney(quote.usdTotal)
+                ) : quote.quoteVersionId || quote.estimatedTotal ? (
+                  <span className="text-muted-foreground text-xs font-normal">
+                    USD indisponível
+                  </span>
+                ) : (
+                  <Dash />
+                )}
               </TableCell>
               <TableCell className="text-right">
                 <Confidence percent={quote.confidencePercent} />

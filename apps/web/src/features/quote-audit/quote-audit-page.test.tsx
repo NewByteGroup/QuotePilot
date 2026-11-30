@@ -20,10 +20,11 @@ describe('QuoteAuditPage', () => {
     const extraction = screen.getByRole('list', { name: 'Extração do agente' })
     expect(within(extraction).getByText('8479.89.99')).toBeInTheDocument()
 
+    expect(screen.getByText('Equivalente em USD indisponível.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Ver valores originais' }))
     const fees = screen.getByRole('region', { name: 'Taxas locais · Santos' })
     expect(within(fees).getByText('THC destino')).toBeInTheDocument()
-    expect(screen.getByText(/R\$\s20\.768,35/)).toBeInTheDocument()
-    expect(screen.getByText(/R\$\s2\.492,20/)).toBeInTheDocument()
+    expect(within(fees).getByText(/R\$\s1\.150,00/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('link', { name: 'Voltar para a inbox' }))
     expect(await screen.findByRole('heading', { name: 'Inbox de cotações' })).toBeInTheDocument()
@@ -38,6 +39,7 @@ describe('QuoteAuditPage', () => {
     expect(
       await screen.findByRole('heading', { name: 'RFQ #2480 · Verde Agro Insumos' }),
     ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Ver valores originais' }))
     expect(screen.getByRole('region', { name: 'Taxas locais · Paranaguá' })).toBeInTheDocument()
   })
 
