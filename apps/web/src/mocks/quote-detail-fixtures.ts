@@ -195,16 +195,22 @@ function scaleCents(cents: number, totalCents: bigint): number {
   )
 }
 
+function syntheticLineItemId(rfqNumber: number, sectionIndex: number, itemIndex: number): string {
+  const rfqSuffix = String(rfqNumber).padStart(4, '0').slice(-4)
+  const itemSuffix = String(sectionIndex * 100 + itemIndex + 1).padStart(12, '0')
+  return `22222222-${rfqSuffix}-4000-8000-${itemSuffix}`
+}
+
 function pricingFor(quote: Schemas['InboxQuote']): Schemas['PriceComposition'] | null {
   if (!quote.estimatedTotal || quote.confidencePercent === null) return null
   const totalCents = moneyToCents(quote.estimatedTotal)
   const total = BigInt(totalCents)
   let costCents = 0
-  const sections = priceSectionSeeds(quote).map((section) => ({
+  const sections = priceSectionSeeds(quote).map((section, sectionIndex) => ({
     title: section.title,
     source: section.source,
     note: section.note,
-    items: section.items.map((item: ItemSeed) => {
+    items: section.items.map((item: ItemSeed, itemIndex) => {
       const cents = scaleCents(item.cents, total)
       if (!item.currency) costCents += cents
       return {
@@ -212,7 +218,7 @@ function pricingFor(quote: Schemas['InboxQuote']): Schemas['PriceComposition'] |
         detail: item.detail ?? null,
         amount: centsToMoney(cents, item.currency),
         inferred: item.inferred ?? false,
-        lineItemId: null,
+        lineItemId: syntheticLineItemId(quote.rfqNumber, sectionIndex, itemIndex),
       }
     }),
   }))

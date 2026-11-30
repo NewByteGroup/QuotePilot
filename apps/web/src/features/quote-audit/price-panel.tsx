@@ -9,6 +9,7 @@ import { formatDecimal, formatPriceLabel } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { QuoteApproveAction } from './quote-approve-action'
+import { QuoteEditAction } from './quote-edit-action'
 import { QuoteRejectAction } from './quote-reject-action'
 
 const SOURCE_STYLES: Record<CoreSchemas['PriceSource']['kind'], { chip: string; dot: string }> = {
@@ -186,15 +187,8 @@ export function PricePanel({ rfqId, pricing, approval }: PricePanelProps) {
               leadingActions={
                 <>
                   <QuoteRejectAction rfqId={rfqId} approval={approval} />
-                  <Button type="button" variant="outline" disabled>
-                    Editar valores
-                  </Button>
+                  <QuoteEditAction rfqId={rfqId} approval={approval} sections={pricing.sections} />
                 </>
-              }
-              footerNote={
-                <p className="text-muted-foreground text-xs">
-                  Editar valores ainda não está disponível (#116).
-                </p>
               }
             />
           </div>

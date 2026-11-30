@@ -125,7 +125,7 @@ describe('Audited quote rejection (Reprovar)', () => {
     { role: 'OWNER', reason: 'quote_not_rendered' },
     { role: 'PRICING_ANALYST', reason: 'negative_margin' },
   ])(
-    'enables Reprovar for $role on unapproved DRAFT ($reason) and keeps Editar disabled',
+    'enables Reprovar for $role on unapproved DRAFT ($reason) and keeps Aprovar in sync',
     async ({ role, reason }) => {
       const { detail } = installAuditMocks({
         role,
@@ -142,7 +142,7 @@ describe('Audited quote rejection (Reprovar)', () => {
       } else {
         expect(approveButton).toBeDisabled()
       }
-      expect(screen.getByRole('button', { name: 'Editar valores' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Editar valores' })).toBeEnabled()
     },
   )
 
