@@ -137,8 +137,15 @@ func (e *Endpoints) reject(
 	return out, err
 }
 
-// rejectStamp is the commit sequence: status + the rejection trio, then
-// the quote.rejected audit row — one UPDATE, one INSERT, one commit.
+// rejectStamp is the commit sequence: status + the rejection trio, the
+// parent RFQ parked for repricing, then the quote.rejected audit row —
+// all in this tx. The park is the same NEEDS_REVIEW shape rfqprice
+// writes for its business parks: rejection is the analyst's signal to
+// re-quote, so the review queue picks the RFQ up and the reprocess gate
+// admits it — DecideResume finds no DRAFT (REJECTED is invisible to its
+// probe) and resumes at rfq_price, minting the replacement version.
+// Quote→RFQ is the documented lock order (the inverse direction only
+// ever probes NOWAIT), so the UPDATE can never deadlock a live render.
 func rejectStamp(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -157,6 +164,12 @@ func rejectStamp(
 		q.id, userID, reason).Scan(&rejectedAt)
 	if err != nil {
 		return fmt.Errorf("quotes: reject: stamp %s: %w", q.id, err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE app.rfq_requests
+		SET status = 'NEEDS_REVIEW', review_reason = 'QUOTE_REJECTED', updated_at = now()
+		WHERE id = $1 AND status <> 'IGNORED'`, q.rfqID); err != nil {
+		return fmt.Errorf("quotes: reject: park rfq %s: %w", q.rfqID, err)
 	}
 	if err := audit(ctx, tx, orgID, &userID, "quote.rejected", q.id,
 		map[string]any{

@@ -296,6 +296,28 @@ func seedDraftQuote(t *testing.T, db *tenantdb.DB, org, rfq uuid.UUID, pdfKey *s
 	return id
 }
 
+// seedRejectedQuote inserts a rendered REJECTED version — the row
+// POST /quotes/{id}/reject leaves behind (the trio CHECK wants the stamp
+// fields together). Invisible to the reprocess walk's DRAFT probe, so
+// the parked RFQ resumes at rfq_price and mints the replacement version.
+func seedRejectedQuote(t *testing.T, db *tenantdb.DB, org, rfq, actor uuid.UUID) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	pdfKey := "tenants/" + org.String() + "/quotes/" + uuid.NewString() + ".pdf"
+	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			INSERT INTO app.quotes
+				(organization_id, rfq_id, quote_number, version, status,
+				 total_cost_brl, target_margin, final_price_brl,
+				 overall_confidence, pdf_storage_key,
+				 rejected_at, rejected_by_user_id, rejection_reason)
+			VALUES ($1, $2, $3, 1, 'REJECTED', 100.00, 0.1500, 115.00, 0.9000, $4,
+			        now(), $5, 'buyer walked away')
+			RETURNING id`, org, rfq, "Q-"+uuid.NewString()[:8], pdfKey, actor).Scan(&id)
+	}))
+	return id
+}
+
 // seedAttachment writes one rfq_attachments row — the marker that keeps an
 // attachment-only ingest out of the dead-letter-shell signature (the shell
 // never reaches storeAttachments).
