@@ -104,10 +104,12 @@ func completeOffer(v offerVerdict, in Input, g *groups) offerVerdict {
 
 // offerCovers is the Q12 strict default: the offer must cover every
 // required carrier group — ocean freight always, plus origin charges
-// when the matrix requires them (EXW/FCA). Public terminal fees are
-// carrier-independent and never required from the offer. An offer that
-// fails coverage is rejected whole: it never combines with another
-// carrier's rows silently.
+// when the matrix requires them (EXW/FCA) — and carry only consumable
+// charges: an equipment-matching charge no pool can price makes the
+// offer unusable instead of being silently dropped (rule 6). Public
+// terminal fees are carrier-independent and never required from the
+// offer. An offer that fails coverage is rejected whole: it never
+// combines with another carrier's rows silently.
 func offerCovers(o *CarrierOffer, in Input, g *groups) bool {
 	if len(offerCharges(o, ChargeOceanFreight, in.EquipmentOrUnit)) == 0 {
 		return false
@@ -115,7 +117,41 @@ func offerCovers(o *CarrierOffer, in Input, g *groups) bool {
 	if g.origin && len(offerCharges(o, ChargeOriginCharge, in.EquipmentOrUnit)) == 0 {
 		return false
 	}
-	return true
+	return !hasUnconsumableCharges(o, in)
+}
+
+// hasUnconsumableCharges reports whether the offer carries an
+// equipment-matching charge no payable pool can price. This is not
+// pricing math — it fails closed on the whole offer so tariff fallback
+// and the audit warning take over while the pinned carrier_offers
+// payload keeps the raw charges.
+func hasUnconsumableCharges(o *CarrierOffer, in Input) bool {
+	for _, c := range o.Charges {
+		if unconsumableOfferCharge(c, in) {
+			return true
+		}
+	}
+	return false
+}
+
+// unconsumableOfferCharge reports whether one offer charge is
+// equipment-matching and outside every payable pool. OTHER is never
+// consumable — it names no payable category — and AIR_FREIGHT is never
+// consumable in the FCL offers this gate can use. On import the same
+// holds for TERMINAL and DESTINATION_CHARGE: terminal fees come from
+// public snapshot bands and destination charges belong to the export
+// matrix, so no import pool ever reads those carrier-offer categories.
+func unconsumableOfferCharge(c OfferCharge, in Input) bool {
+	if !equipmentMatches(c.EquipmentOrUnit, in.EquipmentOrUnit) || isPreCarriage(c.Code) {
+		return false
+	}
+	if c.Category == ChargeOther || c.Category == ChargeAirFreight {
+		return true
+	}
+	if in.Direction != DirectionImport {
+		return false
+	}
+	return c.Category == ChargeTerminal || c.Category == ChargeDestinationCharge
 }
 
 // offerCharges returns the offer's charges of one category matching the

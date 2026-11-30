@@ -10,6 +10,9 @@ from decimal import Decimal, localcontext
 import pytest
 from pydantic import ValidationError
 
+from connectors.carrier_offers import (
+    CarrierOfferSearchRequest as WireSearchRequest,
+)
 from connectors.synthetic_carrier import (
     CarrierOfferProvider,
     CarrierOfferSearchRequest,
@@ -26,24 +29,35 @@ FOREIGN_PORTS = ("DEHAM", "NLRTM", "USNYC")
 CANONICAL_EQUIPMENT = ("20DV", "40DV", "40HC")
 
 
+def _payload(
+    origin: str = "DEHAM", dest: str = "BRSSZ", **updates: object
+) -> dict[str, object]:
+    return {
+        "correlation_id": "1fbd1db9-ca0b-40de-bfd7-f5383c1a46f6",
+        "origin_locode": origin,
+        "dest_locode": dest,
+        "equipment_or_unit": "40HC",
+        "quantity": 2,
+        "ready_date": "2026-11-28",
+        **updates,
+    }
+
+
 def request_for(
     origin: str = "DEHAM", dest: str = "BRSSZ", **updates: object
 ) -> CarrierOfferSearchRequest:
-    """Build a valid search request, overriding fields for negative cases."""
-    return CarrierOfferSearchRequest.model_validate(
-        {
-            "correlation_id": "1fbd1db9-ca0b-40de-bfd7-f5383c1a46f6",
-            "origin_locode": origin,
-            "dest_locode": dest,
-            "equipment_or_unit": "40HC",
-            "quantity": 2,
-            "ready_date": "2026-11-28",
-            **updates,
-        }
-    )
+    """Build a catalog-narrowed request, overriding fields for negative cases."""
+    return CarrierOfferSearchRequest.model_validate(_payload(origin, dest, **updates))
 
 
-def search(request: CarrierOfferSearchRequest) -> CarrierOfferSearchResponse:
+def wire_request_for(
+    origin: str = "DEHAM", dest: str = "BRSSZ", **updates: object
+) -> WireSearchRequest:
+    """Build a shared wire request; the provider narrows it internally."""
+    return WireSearchRequest.model_validate(_payload(origin, dest, **updates))
+
+
+def search(request: WireSearchRequest) -> CarrierOfferSearchResponse:
     """Run one provider search without adding pytest-asyncio as a dependency."""
     provider: CarrierOfferProvider = SyntheticCarrierProvider(PORTS)
     return asyncio.run(provider.search(request))
@@ -61,6 +75,7 @@ def test_search_matrix_returns_deterministic_wire_shaped_offers(
     )
     response = search(request_for(origin, dest, equipment_or_unit=equipment))
     assert response.offer is not None
+    assert response.offer.amount_basis == "PER_CONTAINER"
     assert response.offer_reference is not None
     assert response.offer_reference.startswith("MIR-")
     assert response.offer.expires_at == datetime(2026, 12, 28, tzinfo=UTC)
@@ -183,6 +198,32 @@ def test_unsupported_lanes_are_rejected(origin: str, dest: str) -> None:
 def test_empty_port_catalog_is_rejected() -> None:
     with pytest.raises(ValueError, match="maritime_ports"):
         SyntheticCarrierProvider(frozenset())
+
+
+def test_wire_request_with_supported_values_is_accepted() -> None:
+    """A shared-protocol provider accepts a wire request inside its catalog."""
+    provider: CarrierOfferProvider = SyntheticCarrierProvider(PORTS)
+    response = asyncio.run(provider.search(wire_request_for()))
+    assert response.offer is not None
+    assert response.offer_reference is not None
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        pytest.param({"equipment_or_unit": "53FT"}, id="unknown_equipment"),
+        pytest.param({"equipment_or_unit": "20RF"}, id="reefer_equipment"),
+        pytest.param({"quantity": 5000}, id="quantity_above_cap"),
+        pytest.param({"ready_date": "9999-12-02"}, id="ready_date_beyond_bound"),
+    ],
+)
+def test_out_of_catalog_wire_request_fails_during_search(
+    updates: dict[str, object],
+) -> None:
+    """Out-of-catalog wire values raise ValidationError, never a KeyError."""
+    request = WireSearchRequest.model_validate({**_payload(), **updates})
+    with pytest.raises(ValidationError):
+        search(request)
 
 
 @pytest.mark.parametrize(

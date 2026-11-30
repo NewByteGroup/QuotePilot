@@ -5,15 +5,18 @@ carrier connector seam before live carrier adapters are wired. It is **not** a
 live integration and does not perform HTTP, database, storage, credential, or
 environment access.
 
-The request/response shape is provisional and connector-internal. It is shaped
-like the expected wire seam, but it is not a change to the shared contract
-schema and still requires owner approval before cross-service use.
+Request and response use the shared `connectors.carrier_offers` wire models,
+which mirror `POST /v1/carrier-offers/search` in
+`packages/contracts/openapi/ai-engine.yaml` (#73). The provider accepts the
+shared wire request and narrows it to its fixed catalog (equipment tokens,
+quantity 1-1000, a bounded `ready_date`) before any catalog lookup; wire
+values outside the catalog fail validation during `search` rather than
+reaching a lookup.
 
-**HTTP wiring gate (#73):** This connector serializes `amount` as a decimal
-string and rejects numeric input at its local model boundary. The provisional
-`packages/contracts/openapi/ai-engine.yaml` still declares `amount` as `number`.
-Do not use these connector models as HTTP schemas until the contract owner
-approves one representation and Go/Python wire tests pin it.
+Money on the wire is a decimal string: `amount` serializes as a plain
+decimal string and JSON numbers are rejected at the model boundary. Core
+owns LIVE/MIRROR source labeling. This connector is offline test data only —
+it is not wired into any HTTP path and must never serve as a LIVE fallback.
 
 ## Usage
 
@@ -41,6 +44,10 @@ request = CarrierOfferSearchRequest.model_validate(
 )
 response = await provider.search(request)
 ```
+
+The exported `CarrierOfferSearchRequest` is the catalog-narrowed model; the
+shared `connectors.carrier_offers.CarrierOfferSearchRequest` is equally
+accepted and is revalidated to the same bounds inside `search`.
 
 Supported lanes cross Brazil exactly once (for example `DEHAM -> BRSSZ` or
 `BRSSZ -> DEHAM`). Unsupported lanes raise `UnsupportedLaneError`.
