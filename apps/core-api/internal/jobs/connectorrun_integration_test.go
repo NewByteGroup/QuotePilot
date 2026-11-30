@@ -112,11 +112,13 @@ func TestConnectorRunPublishesSnapshot(t *testing.T) {
 	assert.Equal(t, "HEALTHY", status, "a healthy success asks for no status edge")
 	require.NotNil(t, lastScraped)
 
-	// The row is immutable for every role — even qp_admin.
+	// The row is immutable even for qp_migrator, the table owner — qp_app
+	// and qp_admin hold no UPDATE grant at all, so only the owner reaches
+	// the trigger.
 	var sid uuid.UUID
 	require.NoError(t, db.Pool().QueryRow(ctx,
 		`SELECT id FROM app.public_snapshots WHERE connector_id = $1`, id).Scan(&sid))
-	_, err := admin.Pool().Exec(ctx,
+	_, err := migrator.Exec(ctx,
 		`UPDATE app.public_snapshots SET parser_version = 'tampered' WHERE id = $1`, sid)
 	require.Error(t, err, "the immutability trigger refuses UPDATE for every role")
 	assert.Contains(t, err.Error(), "immutable")
