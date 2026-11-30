@@ -24,7 +24,8 @@ function SectionLabel({ children }: { children: string }) {
 // bytes, so when it is absent the filename extension is the fallback signal
 // (the content endpoint serves whatever bytes exist either way).
 function isPdfAttachment(attachment: CoreSchemas['EmailAttachment']): boolean {
-  if (attachment.mimeType) return attachment.mimeType.toLowerCase() === 'application/pdf'
+  const mimeType = attachment.mimeType?.split(';', 1)[0].trim().toLowerCase()
+  if (mimeType) return mimeType === 'application/pdf'
   return attachment.fileName.toLowerCase().endsWith('.pdf')
 }
 

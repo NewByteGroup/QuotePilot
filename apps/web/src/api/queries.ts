@@ -128,7 +128,9 @@ async function fetchPdfDocument(
 // objects, so React Query's structural sharing cannot keep identity across a
 // refetch — every refetch would hand the viewer a new object and reload it
 // mid-read. The dialog therefore fetches fresh on each open (gcTime 0 drops
-// the cache when it closes) and never refetches while it stays open.
+// the cache when it closes) and never automatically refetches while it stays
+// open. Retrying deterministic content errors such as 404/409 only multiplies
+// binary downloads, so the error state offers a manual retry instead.
 export function usePdfDocument(source: PdfDocumentSource) {
   const organizationId = useSession().data?.organization.id
   return useQuery({
@@ -136,6 +138,7 @@ export function usePdfDocument(source: PdfDocumentSource) {
     queryFn: () => fetchPdfDocument(source, organizationId),
     enabled: Boolean(organizationId),
     gcTime: 0,
+    retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })

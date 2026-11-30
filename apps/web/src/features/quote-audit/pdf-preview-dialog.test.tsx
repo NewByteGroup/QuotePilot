@@ -1,6 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { CoreSchemas } from '@/api/client'
@@ -8,6 +10,8 @@ import { buildInboxQuotes, sessionFixture } from '@/mocks/fixtures'
 import { buildQuoteDetail } from '@/mocks/quote-detail-fixtures'
 import { server } from '@/mocks/node'
 import { renderApp } from '@/test/render'
+
+import { QuoteAuditPage } from './quote-audit-page'
 
 // RFQ #2481 (ready_to_send, pdfReady true) and #2480 (awaiting_review,
 // pdfReady false) — the ids the inbox fixture derives deterministically.
@@ -41,6 +45,20 @@ function objectViewer(dialog: HTMLElement): HTMLObjectElement {
   const viewer = dialog.querySelector('object')
   if (!viewer) throw new Error('Expected an object viewer inside the dialog')
   return viewer
+}
+
+function renderQuoteAuditRoute(quoteId: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(['session'], sessionFixture)
+  const router = createMemoryRouter([{ path: '/quotes/:quoteId', element: <QuoteAuditPage /> }], {
+    initialEntries: [`/quotes/${quoteId}`],
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+  return router
 }
 
 describe('quote PDF preview', () => {
@@ -84,6 +102,23 @@ describe('quote PDF preview', () => {
     expect(within(dialog).queryByText('Carregando PDF…')).not.toBeInTheDocument()
   })
 
+  it('closes the preview when navigating to another quote on the same route', async () => {
+    const router = renderQuoteAuditRoute(READY_QUOTE_ID)
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Visualizar PDF' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+
+    await act(async () => {
+      await router.navigate(`/quotes/${REVIEW_QUOTE_ID}`)
+    })
+
+    expect(
+      await screen.findByRole('heading', { name: /RFQ #2480 · Verde Agro/ }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it.each([404, 409])(
     'shows a pt-BR error message when the pdf fetch fails with %i',
     async (status) => {
@@ -102,6 +137,33 @@ describe('quote PDF preview', () => {
       )
     },
   )
+
+  it('refetches the pdf when the retry button is clicked', async () => {
+    let attempts = 0
+    server.use(
+      http.get(`*/v1/quotes/${READY_QUOTE_ID}/pdf`, () => {
+        attempts += 1
+        if (attempts === 1) {
+          return HttpResponse.json(
+            { error: 'quote_not_rendered', message: 'render missing' },
+            { status: 409 },
+          )
+        }
+        return pdfBytesResponse()
+      }),
+    )
+    const user = userEvent.setup()
+    renderApp(`/quotes/${READY_QUOTE_ID}`)
+
+    await user.click(await screen.findByRole('button', { name: 'Visualizar PDF' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível carregar o PDF')
+
+    await user.click(within(dialog).getByRole('button', { name: 'Tentar novamente' }))
+
+    await waitFor(() => objectViewer(dialog))
+    expect(attempts).toBe(2)
+  })
 
   it('revokes the object url when the dialog closes', async () => {
     const user = userEvent.setup()
@@ -128,6 +190,12 @@ function mixedAttachmentsDetail(): CoreSchemas['QuoteDetail'] {
       fileName: 'packing-list.pdf',
       mimeType: 'application/pdf',
       sizeBytes: 1024,
+    },
+    {
+      id: '00000000-0000-4000-8000-0000000000a5',
+      fileName: 'documento-do-cliente',
+      mimeType: 'Application/PDF ; charset=binary',
+      sizeBytes: 1536,
     },
     {
       id: '00000000-0000-4000-8000-0000000000a2',
@@ -166,6 +234,7 @@ describe('attachment PDF preview', () => {
     renderApp(`/quotes/${detail.quote.id}`)
 
     expect(await screen.findByRole('button', { name: /packing-list\.pdf/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /documento-do-cliente/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /contrato\.PDF/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /foto-da-carga\.png/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /planilha\.xlsx/ })).not.toBeInTheDocument()

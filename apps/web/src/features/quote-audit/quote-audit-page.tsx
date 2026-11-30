@@ -38,6 +38,12 @@ type PdfPreviewTarget = {
 
 export function QuoteAuditPage() {
   const { quoteId = '' } = useParams()
+  // Quote-to-quote navigation reuses this route component. Keying the view
+  // remounts it, so an open PDF preview can never leak into the next quote.
+  return <QuoteAuditView key={quoteId} quoteId={quoteId} />
+}
+
+function QuoteAuditView({ quoteId }: { quoteId: string }) {
   const detail = useQuoteDetail(quoteId)
   const [pdfPreview, setPdfPreview] = useState<PdfPreviewTarget | null>(null)
   const now = new Date()

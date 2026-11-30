@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 
 import { usePdfDocument, type PdfDocumentSource } from '@/api/queries'
+import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
@@ -41,12 +42,22 @@ function PdfPreviewBody({ source, title }: { source: PdfDocumentSource; title: s
   if (pdf.isError) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center">
-        <p
-          role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-        >
-          Não foi possível carregar o PDF. Tente de novo.
-        </p>
+        <div className="space-y-3 text-center">
+          <p
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+          >
+            Não foi possível carregar o PDF. Tente de novo.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pdf.isRefetching}
+            onClick={() => void pdf.refetch()}
+          >
+            Tentar novamente
+          </Button>
+        </div>
       </div>
     )
   }

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { renderHook, waitFor } from '@testing-library/react'
+import { http as mswHttp, HttpResponse } from 'msw'
 import { createOpenApiHttp } from 'openapi-msw'
 import type { paths } from '@quotepilot/contracts/web-api'
 import type { ReactNode } from 'react'
@@ -11,7 +12,7 @@ import { buildInboxQuotePage } from '@/mocks/handlers'
 import { server } from '@/mocks/node'
 import { buildQuoteDetail } from '@/mocks/quote-detail-fixtures'
 
-import { useInboxQuotes, useQuoteDetail } from './queries'
+import { useInboxQuotes, usePdfDocument, useQuoteDetail } from './queries'
 
 const http = createOpenApiHttp<paths>({ baseUrl: 'http://localhost/api' })
 
@@ -92,5 +93,31 @@ describe('organization-scoped quote queries', () => {
     expect(observedOrganization).toBe(displayedOrganization.id)
     expect(observedOrganization).not.toBe(backendDefaultOrganization.id)
     expect(result.current.data?.quote.id).toBe(quote.id)
+  })
+})
+
+describe('usePdfDocument', () => {
+  it('does not retry deterministic pdf document failures', async () => {
+    const quote = buildInboxQuotes(new Date('2026-01-01T12:00:00Z'))[0]
+    let requestCount = 0
+    server.use(
+      mswHttp.get(`*/v1/quotes/${quote.id}/pdf`, () => {
+        requestCount += 1
+        return HttpResponse.json(
+          { error: 'quote_not_rendered', message: 'render missing' },
+          { status: 409 },
+        )
+      }),
+    )
+
+    const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
+    client.setQueryData(['session'], sessionFixture)
+    const { result } = renderHook(() => usePdfDocument({ kind: 'quote', quoteId: quote.id }), {
+      wrapper: wrapperWithSession(client),
+    })
+
+    await waitFor(() => expect(result.current.isError).toBe(true))
+
+    expect(requestCount).toBe(1)
   })
 })
