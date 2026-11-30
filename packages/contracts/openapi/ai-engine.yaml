@@ -145,13 +145,13 @@ paths:
   /v1/carrier-offers/search:
     post:
       summary: Stage 3a carrier offer search (S3a rfq_fetch_rates)
-      description: PROVISIONAL route — pending engine-owner alignment, the
-        same process classify/extract/parse went through. Core calls it
-        only for FCL imports whose Incoterm puts ocean freight on the
-        requesting customer; a null offer is the no-offer answer (never a
-        404). The response is untrusted — core re-validates the payload
-        against the sanity bounds before persisting it as the S3a
-        checkpoint.
+      description: >-
+        Core calls this endpoint only for FCL imports whose Incoterm puts
+        ocean freight on the requesting customer. A null offer means no
+        usable offer; provider failures return an error instead. The
+        provider defines expiry according to its carrier's validity rules.
+        Core owns LIVE/MIRROR source labeling and validates the untrusted
+        response before persisting the S3a checkpoint.
       operationId: searchCarrierOffer
       requestBody:
         required: true
@@ -165,7 +165,11 @@ paths:
                 correlation_id: { type: string, format: uuid }
                 origin_locode: { type: string, pattern: "^[A-Z]{2}[A-Z0-9]{3}$" }
                 dest_locode: { type: string, pattern: "^[A-Z]{2}[A-Z0-9]{3}$" }
-                equipment_or_unit: { type: string, minLength: 1, description: "Equipment or unit code as extracted ('40HC', ...)" }
+                equipment_or_unit:
+                  type: string
+                  minLength: 1
+                  pattern: '\S'
+                  description: "Equipment or unit code as extracted ('40HC', ...)"
                 quantity: { type: integer, minimum: 1 }
                 ready_date: { type: string, format: date, description: "Cargo ready date (IsoDate) — the effective quote date" }
       responses:
@@ -180,10 +184,11 @@ paths:
                 properties:
                   offer:
                     description: "The offer payload — pricing.CarrierOffer minus id; null means NO_OFFER"
-                    type: object
-                    nullable: true
-                    allOf:
+                    oneOf:
                       - $ref: "#/components/schemas/CarrierOffer"
+                      - type: object
+                        nullable: true
+                        enum: [null]
                   offer_reference:
                     type: string
                     nullable: true
@@ -448,10 +453,14 @@ components:
         model: { type: string, description: "Pinned classifier model id" }
     CarrierOffer:
       type: object
-      description: "The offer payload persisted as the S3a checkpoint — pricing.CarrierOffer minus id (the row id is supplied at read time)."
-      required: [carrier, charges, expires_at]
+      description: "A normalized offer returned by the carrier search endpoint. New wire responses require amount_basis; historical checkpoints and Core MIRROR can omit it."
+      required: [amount_basis, carrier, charges, expires_at]
       additionalProperties: false
       properties:
+        amount_basis:
+          type: string
+          enum: [PER_CONTAINER]
+          description: 'Amounts are per requested container; Core extends them by quantity exactly once. Older persisted offers without this field are already shipment totals.'
         carrier: { type: string, minLength: 1, description: "Source carrier name (e.g. CMA_CGM)" }
         charges:
           type: array
@@ -471,7 +480,12 @@ components:
           type: string
           enum: [OCEAN_FREIGHT, AIR_FREIGHT, SURCHARGE, ORIGIN_CHARGE, DESTINATION_CHARGE, TERMINAL, CUSTOMS, OTHER]
         code: { type: string, minLength: 1, maxLength: 64 }
-        amount: { type: number, exclusiveMinimum: true, minimum: 0, description: "Decimal amount > 0" }
+        amount:
+          type: string
+          maxLength: 128
+          pattern: '^([1-9][0-9]*([.][0-9]+)?|0[.][0-9]*[1-9][0-9]*)(?![\s\S])'
+          description: 'Positive base-10 decimal string, per requested container, with no exponent or currency conversion.'
+          example: '2450.00'
         currency: { type: string, pattern: "^[A-Z]{3}$" }
         equipment_or_unit: { type: string, minLength: 1, description: "Equipment/unit the charge applies to — matched verbatim to the request" }
   responses:

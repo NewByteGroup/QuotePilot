@@ -1,0 +1,7 @@
+# Carrier offer search wire contract
+
+Issue #73 closes the S3a transport decision in ADR-004. Core already sends POST /v1/carrier-offers/search. The engine returns normalized per-equipment charges with positive plain decimal strings and no currency conversion. New wire offers carry amount_basis: PER_CONTAINER. Core extends those rates by the request's container count during pricing. Pinned offers without the marker are shipment totals and are never rescaled. A null offer is a successful search with no usable result; provider failures must not be represented as no offer. Core owns LIVE/MIRROR and keeps its current checkpoint and validation.
+
+CMA CGM is the first adapter. Use the carrier's validityTo date and no synthesized TTL; the adapter treats the day as inclusive in UTC. Do not use alternate routes, duplicate included charges or apportion BL fees. The contract cannot represent per-BL or unquantified charges; an offer requiring them is not usable.
+
+Live wiring is not approved in this slice. The S3a request does not contain the net weight per container required by SpotOn, and Core's LIVE binding cannot label a synthetic response. This contract change does not mount the route; until the HTTP PR lands, it still returns 404. Once mounted, the route returns 503 without a provider and is exercised only with injected providers. A live follow-up must verify real SpotOn charge and pricing coverage, define the source of net weight, and verify account-specific request requirements.
