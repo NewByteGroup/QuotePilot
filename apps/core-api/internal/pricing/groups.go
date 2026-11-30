@@ -49,7 +49,7 @@ func tariffCandsFor(chcat ChargeCategory, cat Category, in Input, resolved []Tar
 		if r.ChargeCategory != chcat || !tariffApplies(r, in) {
 			continue
 		}
-		c := toTariffCand(r, cat)
+		c := toTariffCand(in, r, cat)
 		if !priceCand(&c, fxr) {
 			continue
 		}
@@ -59,10 +59,17 @@ func tariffCandsFor(chcat ChargeCategory, cat Category, in Input, resolved []Tar
 }
 
 // toTariffCand maps a resolved tariff row to a group candidate at its
-// flat net amount — freight rows get per-unit math in freight.go, so
-// only the surcharge pool carries carrier-charged rows here.
-func toTariffCand(r TariffCandidate, cat Category) candLine {
-	return candLine{
+// basis-resolved net (spec 2026-11-28 "Charge basis"): the stored amount
+// times the shipment quantity its charge_basis names — PER_PROCESS stays
+// flat, the other bases multiply — floored by min_amount when the column
+// is set. Freight rows get their own math in freight.go, so only the
+// surcharge pool carries carrier-charged rows here. A non-default basis
+// lands on the line's flags (e.g. "PER_CONTAINER:2") so the audit trail
+// shows the multiplier, not just the resolved total — flags is the
+// schema's free per-line channel (quote_line_items.flags).
+func toTariffCand(in Input, r TariffCandidate, cat Category) candLine {
+	net, qty := basisNet(in, r)
+	c := candLine{
 		cat:      cat,
 		code:     r.ChargeCode,
 		desc:     freightDesc(r),
@@ -70,8 +77,57 @@ func toTariffCand(r TariffCandidate, cat Category) candLine {
 		tariffID: idPtr(r.ID),
 		ccy:      r.Currency,
 		carrier:  cat == CategorySurcharge,
-		net:      r.NetAmount,
+		net:      net,
 	}
+	if r.ChargeBasis != BasisPerProcess {
+		c.flags = append(c.flags, basisFlag(r.ChargeBasis, qty))
+	}
+	return c
+}
+
+// basisNet resolves a tariff row's effective net by its charge basis
+// (spec 2026-11-28, RFC-001 §4 pilot answers): the stored amount times
+// the quantity the basis reads off the shipment, floored by min_amount
+// when set — the same shape airBaseNet already uses for freight. A nil
+// or zero cargo metric is a zero quantity, not a missing tariff: the
+// row still prices (to its minimum or to zero), so an empty-priced row
+// never looks like an absent group. The returned quantity is the
+// multiplier the audit flag reports.
+func basisNet(in Input, r TariffCandidate) (net, qty decimal.Decimal) {
+	qty = basisQty(in, r.ChargeBasis)
+	net = r.NetAmount.Mul(qty)
+	if r.MinAmount != nil && r.MinAmount.GreaterThan(net) {
+		net = *r.MinAmount
+	}
+	return net, qty
+}
+
+// basisQty is the multiplier a charge basis reads off the shipment: one
+// per process, the container count, the weight-or-measure max (tonnes
+// against m³ — the freight-standard W/M the operator priced for LCL
+// origin THC) or the gross kilos.
+func basisQty(in Input, b ChargeBasis) decimal.Decimal {
+	switch b {
+	case BasisPerContainer:
+		return decimal.NewFromInt(int64(in.ContainerCount))
+	case BasisPerWM:
+		tonnes := in.GrossKg.Div(decimal.NewFromInt(1000))
+		if in.VolumeM3.GreaterThan(tonnes) {
+			return in.VolumeM3
+		}
+		return tonnes
+	case BasisPerKg:
+		return in.GrossKg
+	default:
+		return decimal.NewFromInt(1)
+	}
+}
+
+// basisFlag renders a non-default basis plus the resolved multiplier as
+// one line flag — "PER_CONTAINER:2" — mirroring the parameterised shape
+// the MISSING_TARIFF_GROUP reasons already use.
+func basisFlag(b ChargeBasis, qty decimal.Decimal) string {
+	return string(b) + ":" + qty.String()
 }
 
 // offerCandsFor collects a usable offer's charges of one category into
