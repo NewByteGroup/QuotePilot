@@ -5,8 +5,6 @@ import { Link, Navigate } from 'react-router'
 import { InvalidCredentialsError, RateLimitedError, useMe, usePasswordLogin } from '@/api/auth'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { CORE_MOCK_ENABLED } from '@/lib/mock-flag'
-import { MOCK_PASSWORD } from '@/mocks/demo-credentials'
 
 import { AuthShell } from './auth-shell'
 
@@ -85,12 +83,6 @@ export function LoginPage() {
         <Button type="submit" className="h-10 w-full" disabled={login.isPending}>
           {login.isPending ? 'Entrando…' : 'Entrar'}
         </Button>
-        {CORE_MOCK_ENABLED ? (
-          <p className="text-muted-foreground text-center text-xs">
-            Demonstração: qualquer e-mail com a senha{' '}
-            <code className="text-foreground">{MOCK_PASSWORD}</code>
-          </p>
-        ) : null}
       </form>
     </AuthShell>
   )

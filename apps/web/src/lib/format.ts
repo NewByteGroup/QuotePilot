@@ -11,6 +11,10 @@ export function formatPercent(value: string, fractionDigits = 1): string {
   return `${formatDecimal(value, fractionDigits)}%`
 }
 
+export function formatPriceLabel(label: string): string {
+  return label.replace(/\s+\(demo\)$/i, '')
+}
+
 export function formatTime(iso: string): string {
   return new Date(iso).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })
 }

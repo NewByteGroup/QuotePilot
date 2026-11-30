@@ -79,6 +79,32 @@ describe('core nullable quote render regression', () => {
     expect(screen.queryByText(/recalcula se o câmbio variar/)).not.toBeInTheDocument()
   })
 
+  it('cleans the legacy price label without rewriting the received email', async () => {
+    const detail = nullableQuoteDetailFixture()
+    if (!detail.pricing) throw new Error('Expected a priced quote fixture')
+    const label = 'Despacho aduaneiro (demo)'
+    detail.pricing.sections.push({
+      title: 'Despacho',
+      source: null,
+      note: null,
+      items: [
+        {
+          label,
+          detail: null,
+          inferred: false,
+          amount: { amount: '850.00', currency: 'BRL' },
+        },
+      ],
+    })
+    detail.email.paragraphs = [[{ text: label, highlight: 'none' }]]
+    installCoreFixture(`quotes/${detail.quote.id}`, detail)
+
+    renderApp(`/quotes/${detail.quote.id}`)
+
+    expect(await screen.findByText('Despacho aduaneiro')).toBeInTheDocument()
+    expect(screen.getByText(label)).toBeInTheDocument()
+  })
+
   it('shows a session recovery instead of endless quote loading after a session 404', async () => {
     server.use(
       http.get('*/v1/session', () =>
