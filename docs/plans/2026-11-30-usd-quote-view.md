@@ -9,9 +9,12 @@ already applied by pricing, and outbound documents stay unchanged.
 - Implement and test a pure decimal projection from payable original
   line amounts. Use PTAX closing sell rates no later than the previous
   business day before `priced_at`, and no more than 14 calendar days back.
+  The display cutoff is independent of the engine's shipment date and FX.
 - Load the required display rates from the existing FX table within the
   worker's tenant transaction. Record the optional versioned projection
   in the existing pricing result JSON. No migration or new external call.
+  Currencies outside the existing PTAX warm-up set can be displayed when a
+  matching row is already available; otherwise the USD view is unavailable.
 - Map the persisted USD amounts to additive web fields. Do not change
   the semantics of the original fields. A historical quote with all
   payable lines in USD can be reused without FX; a historical mixed quote
