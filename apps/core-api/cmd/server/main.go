@@ -470,6 +470,57 @@ func buildMux(cfg *platform.Config, store *platform.Store, authSrv, inboxSrv htt
 					platform.RequireRole(
 						platform.RoleOwner, platform.RoleAdmin, platform.RolePricingAnalyst)(
 						authSrv))))))
+	// The settings/admin web surface (the web-api.yaml paths mirrored
+	// into core-api.yaml): org-scoped reads mount the inbox chain — any
+	// member resolves through ResolveTenantDefault; mutations add
+	// CheckOrigin on the cookie transport, explicit ResolveTenant, and
+	// RequireRole narrowed to the set that owns each surface — pricing
+	// belongs to the analyst set, company identity to the org admins.
+	mux.Handle("GET /v1/rates/net-rate-tables", platform.Correlation(
+		platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(authSrv))))
+	mux.Handle("GET /v1/pricing-rules", platform.Correlation(
+		platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(authSrv))))
+	mux.Handle("POST /v1/pricing-rules/route-margins", platform.Correlation(
+		platform.CheckOrigin(cfg)(
+			platform.Authenticate(cfg)(
+				platform.ResolveTenant(store)(
+					platform.RequireRole(
+						platform.RoleOwner, platform.RoleAdmin, platform.RolePricingAnalyst)(
+						authSrv))))))
+	mux.Handle("PATCH /v1/pricing-rules/automations/{key}", platform.Correlation(
+		platform.CheckOrigin(cfg)(
+			platform.Authenticate(cfg)(
+				platform.ResolveTenant(store)(
+					platform.RequireRole(
+						platform.RoleOwner, platform.RoleAdmin, platform.RolePricingAnalyst)(
+						authSrv))))))
+	mux.Handle("GET /v1/organization/identity", platform.Correlation(
+		platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(authSrv))))
+	mux.Handle("PATCH /v1/organization/identity", platform.Correlation(
+		platform.CheckOrigin(cfg)(
+			platform.Authenticate(cfg)(
+				platform.ResolveTenant(store)(
+					platform.RequireRole(
+						platform.RoleOwner, platform.RoleAdmin)(
+						authSrv))))))
+	mux.Handle("PUT /v1/organization/identity/letterhead-logo", platform.Correlation(
+		platform.CheckOrigin(cfg)(
+			platform.Authenticate(cfg)(
+				platform.ResolveTenant(store)(
+					platform.RequireRole(
+						platform.RoleOwner, platform.RoleAdmin)(
+						authSrv))))))
+	mux.Handle("DELETE /v1/organization/identity/letterhead-logo", platform.Correlation(
+		platform.CheckOrigin(cfg)(
+			platform.Authenticate(cfg)(
+				platform.ResolveTenant(store)(
+					platform.RequireRole(
+						platform.RoleOwner, platform.RoleAdmin)(
+						authSrv))))))
+	mux.Handle("GET /v1/connectors/overview", platform.Correlation(
+		platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(authSrv))))
+	mux.Handle("GET /v1/repairs/overview", platform.Correlation(
+		platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(authSrv))))
 	// The ops read surface (core-api.yaml's ops tag, ADR-005 platform
 	// path): Authenticate + RequirePlatformAdmin, no ResolveTenant — these
 	// reads are platform-scoped, so no tenant context exists to resolve,
