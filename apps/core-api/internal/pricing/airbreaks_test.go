@@ -17,10 +17,8 @@ import (
 // pricing; an all_in winner suppresses bundled FSC/SSC lines.
 
 var (
-	airUUID7  = uid("77777777-7777-7777-7777-777777777777")
-	airUUID8  = uid("88888888-8888-8888-8888-888888888888")
-	airUUID9  = uid("99999999-9999-9999-9999-999999999999")
-	airUUID10 = uid("10101010-1010-1010-1010-101010101010")
+	airUUID7 = uid("77777777-7777-7777-7777-777777777777")
+	airUUID8 = uid("88888888-8888-8888-8888-888888888888")
 )
 
 // airExportInput returns a CPT AIR export on BRSSZ -> CNSHA (blocks A+B
