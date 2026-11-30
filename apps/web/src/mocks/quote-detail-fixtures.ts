@@ -212,6 +212,7 @@ function pricingFor(quote: Schemas['InboxQuote']): Schemas['PriceComposition'] |
         detail: item.detail ?? null,
         amount: centsToMoney(cents, item.currency),
         inferred: item.inferred ?? false,
+        lineItemId: null,
       }
     }),
   }))
