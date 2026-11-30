@@ -1,6 +1,6 @@
 # Spec: complete USD equivalent for the quote workspace
 
-Status: **Proposed; requires pricing-owner approval.** Issue: #107.
+Status: **Approved for internal display by the product owner.** Issue: #107.
 
 ## Problem and scope
 
@@ -17,7 +17,7 @@ totals, quote approval checks, render/send payloads and billing unchanged.
 RFC-001 requires original-currency commercial quote lines; changing the
 currency of documents sent to customers is a separate decision.
 
-## Proposed rate policy
+## Rate policy
 
 - Use the latest available official **PTAX closing sell** rate for each
   required currency, as of the previous business day before `priced_at`
@@ -53,7 +53,7 @@ currency of documents sent to customers is a separate decision.
    external call inside the tenant transaction.
 2. Add a `usd_display` member (`version: 1`) to the existing quote-version
    `pricing_result_json` envelope. For a complete projection record the
-   rate pins, USD cost and sell per line in stored line order, and the
+   rate pins, USD sell per line in stored line order, and the
    summed cost, sell and margin. Null or absent means unavailable. Do
    not repurpose `fx_rates_applied_json` or change engine pricing inputs,
    `inputs_hash`, or the database schema.
@@ -101,7 +101,6 @@ currency of documents sent to customers is a separate decision.
 
 ## Review and sequencing
 
-Pedro to approve the USD display-only scope, the rate source/cutoff, and
-the historical fallback before changes to the persisted or public contract.
-After approval, write the implementation plan and split implementation
-into pure projection and persistence, the web read contract, and the UI.
+The product owner authorized this display-only scope. Merge the Core
+projection and additive read contract (#110) before the UI (#111).
+Changing the original billing currencies is outside this specification.
