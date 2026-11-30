@@ -3,7 +3,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatMoney } from '@/features/inbox/format'
-import { formatPercent } from '@/lib/format'
+import { formatPercent, formatPriceLabel } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const SOURCE_STYLES: Record<CoreSchemas['PriceSource']['kind'], { chip: string; dot: string }> = {
@@ -49,7 +49,7 @@ function Section({ section }: { section: CoreSchemas['PriceSection'] }) {
             <span className="flex gap-2">
               <Dot inferred={item.inferred} />
               <span className="leading-snug">
-                {item.label}
+                {formatPriceLabel(item.label)}
                 {item.detail ? (
                   <span className="text-muted-foreground block text-xs">{item.detail}</span>
                 ) : null}

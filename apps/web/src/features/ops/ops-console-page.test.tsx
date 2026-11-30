@@ -15,7 +15,7 @@ describe('Ops Console', () => {
     expect(screen.getAllByText('Santos Brasil · tarifas').length).toBeGreaterThan(0)
     expect(screen.getByText('degradado')).toBeInTheDocument()
 
-    expect(screen.getAllByText('Terminal mirror · demo').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Terminal mirror').length).toBeGreaterThan(0)
     expect(screen.getByText('PR pronto')).toBeInTheDocument()
     expect(screen.getAllByRole('link', { name: 'PR' })[0]).toHaveAttribute(
       'href',

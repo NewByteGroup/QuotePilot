@@ -18,7 +18,7 @@ export function RatesLayout() {
         title="Tarifas & regras"
         subtitle={
           MOCK_ENABLED
-            ? 'Dados simulados de demonstração · não alteram a empresa no Core API'
+            ? 'Dados simulados · não alteram a empresa no Core API'
             : `Dados privados da ${session.data?.organization.name ?? '…'} · isolados por RLS (organization_id)`
         }
       />

@@ -5,7 +5,7 @@ import { useCompanyIdentity, useQuoteDetail, useSession } from '@/api/queries'
 import { QueryFallback } from '@/components/panel'
 import { Button } from '@/components/ui/button'
 import { equipmentLabel, formatMoney } from '@/features/inbox/format'
-import { formatDecimal, formatPercent, initials } from '@/lib/format'
+import { formatDecimal, formatPercent, formatPriceLabel, initials } from '@/lib/format'
 import { CORE_MOCK_ENABLED } from '@/lib/mock-flag'
 import { cn } from '@/lib/utils'
 
@@ -153,7 +153,7 @@ export function ApprovalEmailPage() {
                   </p>
                   {inferredItems.map((item) => (
                     <p key={item.label} className="text-amber-700">
-                      {item.label}
+                      {formatPriceLabel(item.label)}
                       {item.detail ? ` — ${item.detail}` : null} — revise antes de enviar.
                     </p>
                   ))}
