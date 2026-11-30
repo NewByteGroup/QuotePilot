@@ -8,6 +8,8 @@ import { formatMoney } from '@/features/inbox/format'
 import { formatDecimal, formatPriceLabel } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import { QuoteEditAction } from './quote-edit-action'
+
 const SOURCE_STYLES: Record<CoreSchemas['PriceSource']['kind'], { chip: string; dot: string }> = {
   private_rate: { chip: 'bg-violet-50 text-violet-700', dot: 'bg-violet-500' },
   public_snapshot: { chip: 'bg-amber-50 text-amber-700', dot: 'bg-amber-500' },
@@ -118,11 +120,13 @@ function USDQuoteTotals({ display }: { display: CoreSchemas['UsdDisplay'] }) {
 }
 
 type PricePanelProps = {
+  rfqId: string
   pricing: CoreSchemas['PriceComposition'] | null
   status: CoreSchemas['InboxQuoteStatus']
+  approval: CoreSchemas['QuoteApproval']
 }
 
-export function PricePanel({ pricing, status }: PricePanelProps) {
+export function PricePanel({ rfqId, pricing, status, approval }: PricePanelProps) {
   const [showOriginal, setShowOriginal] = useState(false)
   const display = pricing?.usdDisplay
   const hasInferred = pricing?.sections.some((section) => section.items.some((i) => i.inferred))
@@ -180,13 +184,11 @@ export function PricePanel({ pricing, status }: PricePanelProps) {
               <Button variant="ghost" disabled>
                 Reprovar
               </Button>
-              <Button variant="outline" disabled>
-                Editar valores
-              </Button>
+              <QuoteEditAction rfqId={rfqId} approval={approval} sections={pricing.sections} />
               <Button disabled>{status === 'sent' ? 'Enviado' : 'Aprovar e enviar'}</Button>
             </div>
             <p className="text-muted-foreground text-xs">
-              Reprovar e editar valores ainda não estão disponíveis.{' '}
+              Reprovar ainda não está disponível.{' '}
               {status === 'sent'
                 ? 'Cotação enviada ao cliente.'
                 : 'A aprovação e o envio pela interface estão indisponíveis.'}
