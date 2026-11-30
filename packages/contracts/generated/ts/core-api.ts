@@ -450,6 +450,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/quotes/{quoteId}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The current quote version's rendered PDF (preview/download).
+         * @description `Authenticate` + `ResolveTenant`, same chain as
+         *     `GET /v1/quotes/{quoteId}` — and `quoteId` means exactly what it
+         *     means there: the RFQ's id (`app.rfq_requests.id` — the inbox item
+         *     id, stable across quote versions), NOT a quote version id. The
+         *     PDF served is the current (latest) version's pinned render —
+         *     `app.quotes.pdf_storage_key` of the newest version.
+         *
+         *     The bytes are streamed from object storage server-side: core-api
+         *     reads the pinned key and copies the object onto the response, so
+         *     the web client never touches storage and no storage credential or
+         *     signed URL ever crosses the wire. `Content-Disposition` is
+         *     `inline; filename="<quote_number>.pdf"` (RFC 6266-quoted) so the
+         *     browser previews the quote under its number; `Content-Type` is
+         *     always `application/pdf`.
+         *
+         *     An unknown or other-tenant id gets the same uniform 404 as the
+         *     detail endpoint — RLS makes the row invisible. A quote that
+         *     exists but whose current version still pins no `pdf_storage_key`
+         *     (the render has not landed) is the recoverable 409
+         *     `quote_not_rendered` — the same code approve uses, so the client
+         *     can retry once the render finishes.
+         */
+        get: operations["getQuotePdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rfqs/{rfqId}/attachments/{attachmentId}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One email attachment's bytes (preview/download).
+         * @description `Authenticate` + `ResolveTenant`, same chain as
+         *     `GET /v1/quotes/{quoteId}`. `rfqId` is the RFQ's id
+         *     (`app.rfq_requests.id` — the same value the inbox and the audit
+         *     detail call `quoteId`) and `attachmentId` is the
+         *     `app.rfq_attachments.id` the detail's `EmailAttachment.id`
+         *     carries.
+         *
+         *     The bytes are streamed from object storage server-side: core-api
+         *     reads the row's `storage_key` and copies the object onto the
+         *     response, so the web client never touches storage and no storage
+         *     credential or signed URL ever crosses the wire. The served
+         *     `Content-Type` is the attachment's stored `mime_type` verbatim —
+         *     attacker-controlled metadata the mail declared, never verified
+         *     against the bytes — with `application/octet-stream` as the
+         *     fallback when the column is NULL (the contract can only name the
+         *     fallback). `Content-Disposition` is `inline` with the original
+         *     filename, RFC 6266/5987-encoded so a hostile or non-ASCII
+         *     filename cannot break header quoting.
+         *
+         *     The uniform 404 covers every miss indistinguishably: an unknown
+         *     or other-tenant RFQ id, an unknown or other-tenant attachment id,
+         *     and an attachment that belongs to a different RFQ — RLS makes
+         *     cross-tenant rows invisible and the rfq_id join condition makes
+         *     foreign-RFQ rows invisible, so nothing in the response reveals
+         *     which case it was.
+         */
+        get: operations["getRfqAttachmentContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/rfqs/{id}/reprocess": {
         parameters: {
             query?: never;
@@ -1174,7 +1258,21 @@ export interface components {
             highlight: "none" | "extracted" | "inferred";
         };
         EmailAttachment: {
+            /**
+             * Format: uuid
+             * @description `app.rfq_attachments.id` — the attachment half of the path of
+             *     `GET /v1/rfqs/{rfqId}/attachments/{attachmentId}/content`
+             *     (the RFQ half is the detail's own quoteId).
+             */
+            id: string;
             fileName: string;
+            /**
+             * @description The MIME type the inbound mail declared; null when the mail
+             *     carried none. It is attacker-controlled metadata, never
+             *     verified against the bytes — the content endpoint serves it
+             *     verbatim, with `application/octet-stream` as the null fallback.
+             */
+            mimeType: string | null;
             sizeBytes: number;
         };
         ExtractedField: {
@@ -1965,6 +2063,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuoteDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getQuotePdf: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Organization the request scopes to — required by the middleware, not
+                 *     the binding layer (an absent value reaches ResolveTenant as empty and
+                 *     gets the 400 {"error":"missing_organization"} only after
+                 *     authentication). Also part of the CSRF posture, since a cross-site
+                 *     form cannot set headers (ADR-005 section 4).
+                 */
+                "X-Organization-Id"?: components["parameters"]["OrganizationIdHeader"];
+            };
+            path: {
+                /** @description RFQ UUID (`app.rfq_requests.id` — see operation description). */
+                quoteId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The rendered PDF bytes of the current pinned version,
+             *     streamed from object storage.
+             */
+            200: {
+                headers: {
+                    /** @description `inline; filename="<quote_number>.pdf"` — the quote number, RFC 6266-quoted. */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getRfqAttachmentContent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Organization the request scopes to — required by the middleware, not
+                 *     the binding layer (an absent value reaches ResolveTenant as empty and
+                 *     gets the 400 {"error":"missing_organization"} only after
+                 *     authentication). Also part of the CSRF posture, since a cross-site
+                 *     form cannot set headers (ADR-005 section 4).
+                 */
+                "X-Organization-Id"?: components["parameters"]["OrganizationIdHeader"];
+            };
+            path: {
+                /** @description RFQ UUID (`app.rfq_requests.id`). */
+                rfqId: string;
+                /** @description Attachment UUID (`app.rfq_attachments.id`). */
+                attachmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The attachment bytes, streamed from object storage under the
+             *     stored `mime_type` (`application/octet-stream` when the row
+             *     carries none).
+             */
+            200: {
+                headers: {
+                    /** @description `inline` with the original filename, RFC 6266/5987-encoded. */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
                 };
             };
             401: components["responses"]["Unauthorized"];

@@ -1,7 +1,8 @@
 // Package webapi implements the web v1 read surface folded from
 // web-api.yaml into core-api.yaml: GET /v1/session, POST
-// /v1/session/organization, GET /v1/inbox/quotes and GET
-// /v1/quotes/{quoteId}. oapi-codegen emits one StrictServerInterface for
+// /v1/session/organization, GET /v1/inbox/quotes, GET
+// /v1/quotes/{quoteId}, GET /v1/quotes/{quoteId}/pdf and GET
+// /v1/rfqs/{rfqId}/attachments/{attachmentId}/content. oapi-codegen emits one StrictServerInterface for
 // the whole contract, so these handlers mount on the auth strict surface
 // through the auth.WebAPI delegate seam — the same post-build wiring as
 // the quote approver. Every tenant read runs inside
@@ -24,23 +25,26 @@ import (
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/tenantdb"
 )
 
-// Endpoints implements the four web v1 handlers on the shared strict
+// Endpoints implements the six web v1 handlers on the shared strict
 // surface. runner is the only tenant-DB path; store carries the Layer A
-// function reads (profile, memberships); cfg drives the qp_org cookie
-// flags; now is the one clock the SLA math reads.
+// function reads (profile, memberships); storage is the object-storage
+// seam the two binary-content reads stream through; cfg drives the
+// qp_org cookie flags; now is the one clock the SLA math reads.
 type Endpoints struct {
-	runner tenantdb.TenantRunner
-	store  *platform.Store
-	cfg    *platform.Config
-	now    func() time.Time
+	runner  tenantdb.TenantRunner
+	store   *platform.Store
+	storage platform.ObjectStorage
+	cfg     *platform.Config
+	now     func() time.Time
 }
 
 // NewEndpoints binds the surface. Production wires the tenant runner, the
-// pool-backed store, the live config and time.Now:
+// pool-backed store, the one object-storage binding the render/send
+// pipeline shares, the live config and time.Now:
 //
-//	endpoints.Web = webapi.NewEndpoints(db, store, &cfg, time.Now)
-func NewEndpoints(runner tenantdb.TenantRunner, store *platform.Store, cfg *platform.Config, now func() time.Time) *Endpoints {
-	return &Endpoints{runner: runner, store: store, cfg: cfg, now: now}
+//	endpoints.Web = webapi.NewEndpoints(db, store, storage, &cfg, time.Now)
+func NewEndpoints(runner tenantdb.TenantRunner, store *platform.Store, storage platform.ObjectStorage, cfg *platform.Config, now func() time.Time) *Endpoints {
+	return &Endpoints{runner: runner, store: store, storage: storage, cfg: cfg, now: now}
 }
 
 // SLA constants of the web contract: the platform answers a customer's RFQ

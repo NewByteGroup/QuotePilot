@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -547,8 +548,19 @@ type EditQuoteResponse struct {
 
 // EmailAttachment defines model for EmailAttachment.
 type EmailAttachment struct {
-	FileName  string `json:"fileName"`
-	SizeBytes int    `json:"sizeBytes"`
+	FileName string `json:"fileName"`
+
+	// ID `app.rfq_attachments.id` — the attachment half of the path of
+	// `GET /v1/rfqs/{rfqId}/attachments/{attachmentId}/content`
+	// (the RFQ half is the detail's own quoteId).
+	ID openapi_types.UUID `json:"id"`
+
+	// MimeType The MIME type the inbound mail declared; null when the mail
+	// carried none. It is attacker-controlled metadata, never
+	// verified against the bytes — the content endpoint serves it
+	// verbatim, with `application/octet-stream` as the null fallback.
+	MimeType  *string `json:"mimeType"`
+	SizeBytes int     `json:"sizeBytes"`
 }
 
 // EmailSegment defines model for EmailSegment.
@@ -1443,8 +1455,28 @@ type GetQuoteDetailParams struct {
 	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
 }
 
+// GetQuotePdfParams defines parameters for GetQuotePdf.
+type GetQuotePdfParams struct {
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
 // ReprocessRfqParams defines parameters for ReprocessRfq.
 type ReprocessRfqParams struct {
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
+// GetRfqAttachmentContentParams defines parameters for GetRfqAttachmentContent.
+type GetRfqAttachmentContentParams struct {
 	// XOrganizationID Organization the request scopes to — required by the middleware, not
 	// the binding layer (an absent value reaches ResolveTenant as empty and
 	// gets the 400 {"error":"missing_organization"} only after
@@ -1586,9 +1618,15 @@ type ServerInterface interface {
 	// GetQuoteDetail Everything needed to audit one quote (split-screen audit).
 	// (GET /v1/quotes/{quoteId})
 	GetQuoteDetail(w http.ResponseWriter, r *http.Request, quoteID openapi_types.UUID, params GetQuoteDetailParams)
+	// GetQuotePdf The current quote version's rendered PDF (preview/download).
+	// (GET /v1/quotes/{quoteId}/pdf)
+	GetQuotePdf(w http.ResponseWriter, r *http.Request, quoteID openapi_types.UUID, params GetQuotePdfParams)
 	// ReprocessRfq Reprocess a parked RFQ — resume the pipeline at its earliest missing checkpoint.
 	// (POST /v1/rfqs/{id}/reprocess)
 	ReprocessRfq(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params ReprocessRfqParams)
+	// GetRfqAttachmentContent One email attachment's bytes (preview/download).
+	// (GET /v1/rfqs/{rfqId}/attachments/{attachmentId}/content)
+	GetRfqAttachmentContent(w http.ResponseWriter, r *http.Request, rfqID openapi_types.UUID, attachmentID openapi_types.UUID, params GetRfqAttachmentContentParams)
 	// GetSession Current user and active organization.
 	// (GET /v1/session)
 	GetSession(w http.ResponseWriter, r *http.Request)
@@ -2086,6 +2124,56 @@ func (siw *ServerInterfaceWrapper) GetQuoteDetail(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// GetQuotePdf operation middleware
+func (siw *ServerInterfaceWrapper) GetQuotePdf(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "quoteId" -------------
+	var quoteID openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "quoteId", r.PathValue("quoteId"), &quoteID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "quoteId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetQuotePdfParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetQuotePdf(w, r, quoteID, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ReprocessRfq operation middleware
 func (siw *ServerInterfaceWrapper) ReprocessRfq(w http.ResponseWriter, r *http.Request) {
 
@@ -2127,6 +2215,65 @@ func (siw *ServerInterfaceWrapper) ReprocessRfq(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReprocessRfq(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRfqAttachmentContent operation middleware
+func (siw *ServerInterfaceWrapper) GetRfqAttachmentContent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "rfqId" -------------
+	var rfqID openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "rfqId", r.PathValue("rfqId"), &rfqID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "rfqId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "attachmentId" -------------
+	var attachmentID openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attachmentId", r.PathValue("attachmentId"), &attachmentID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attachmentId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetRfqAttachmentContentParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRfqAttachmentContent(w, r, rfqID, attachmentID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2299,6 +2446,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/session/organization", wrapper.SwitchOrganization)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/inbox/quotes", wrapper.ListInboxQuotes)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/quotes/{quoteId}", wrapper.GetQuoteDetail)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/quotes/{quoteId}/pdf", wrapper.GetQuotePdf)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/rfqs/{rfqId}/attachments/{attachmentId}/content", wrapper.GetRfqAttachmentContent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/rfqs/{id}/reprocess", wrapper.ReprocessRfq)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/ops/quarantine", wrapper.ListOpsQuarantine)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/ops/connectors", wrapper.ListOpsConnectors)
@@ -3494,6 +3643,99 @@ func (response GetQuoteDetail500JSONResponse) VisitGetQuoteDetailResponse(w http
 	return err
 }
 
+type GetQuotePdfRequestObject struct {
+	QuoteID openapi_types.UUID `json:"quoteId"`
+	Params  GetQuotePdfParams
+}
+
+type GetQuotePdfResponseObject interface {
+	VisitGetQuotePdfResponse(w http.ResponseWriter) error
+}
+
+type GetQuotePdf200ResponseHeaders struct {
+	ContentDisposition *string
+}
+
+type GetQuotePdf200ApplicationPdfResponse struct {
+	Body          io.Reader
+	Headers       GetQuotePdf200ResponseHeaders
+	ContentLength int64
+}
+
+func (response GetQuotePdf200ApplicationPdfResponse) VisitGetQuotePdfResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/pdf")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		w.Header().Set("Content-Disposition", fmt.Sprint(*response.Headers.ContentDisposition))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type GetQuotePdf401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetQuotePdf401JSONResponse) VisitGetQuotePdfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetQuotePdf404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetQuotePdf404JSONResponse) VisitGetQuotePdfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetQuotePdf409JSONResponse struct{ ConflictJSONResponse }
+
+func (response GetQuotePdf409JSONResponse) VisitGetQuotePdfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetQuotePdf500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetQuotePdf500JSONResponse) VisitGetQuotePdfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ReprocessRfqRequestObject struct {
 	ID     openapi_types.UUID `json:"id"`
 	Params ReprocessRfqParams
@@ -3614,6 +3856,86 @@ func (response ReprocessRfq429JSONResponse) VisitReprocessRfqResponse(w http.Res
 type ReprocessRfq500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response ReprocessRfq500JSONResponse) VisitReprocessRfqResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRfqAttachmentContentRequestObject struct {
+	RfqID        openapi_types.UUID `json:"rfqId"`
+	AttachmentID openapi_types.UUID `json:"attachmentId"`
+	Params       GetRfqAttachmentContentParams
+}
+
+type GetRfqAttachmentContentResponseObject interface {
+	VisitGetRfqAttachmentContentResponse(w http.ResponseWriter) error
+}
+
+type GetRfqAttachmentContent200ResponseHeaders struct {
+	ContentDisposition *string
+}
+
+type GetRfqAttachmentContent200ApplicationOctetStreamResponse struct {
+	Body          io.Reader
+	Headers       GetRfqAttachmentContent200ResponseHeaders
+	ContentLength int64
+}
+
+func (response GetRfqAttachmentContent200ApplicationOctetStreamResponse) VisitGetRfqAttachmentContentResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		w.Header().Set("Content-Disposition", fmt.Sprint(*response.Headers.ContentDisposition))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type GetRfqAttachmentContent401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetRfqAttachmentContent401JSONResponse) VisitGetRfqAttachmentContentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRfqAttachmentContent404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetRfqAttachmentContent404JSONResponse) VisitGetRfqAttachmentContentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRfqAttachmentContent500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetRfqAttachmentContent500JSONResponse) VisitGetRfqAttachmentContentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -3830,9 +4152,15 @@ type StrictServerInterface interface {
 	// GetQuoteDetail Everything needed to audit one quote (split-screen audit).
 	// (GET /v1/quotes/{quoteId})
 	GetQuoteDetail(ctx context.Context, request GetQuoteDetailRequestObject) (GetQuoteDetailResponseObject, error)
+	// GetQuotePdf The current quote version's rendered PDF (preview/download).
+	// (GET /v1/quotes/{quoteId}/pdf)
+	GetQuotePdf(ctx context.Context, request GetQuotePdfRequestObject) (GetQuotePdfResponseObject, error)
 	// ReprocessRfq Reprocess a parked RFQ — resume the pipeline at its earliest missing checkpoint.
 	// (POST /v1/rfqs/{id}/reprocess)
 	ReprocessRfq(ctx context.Context, request ReprocessRfqRequestObject) (ReprocessRfqResponseObject, error)
+	// GetRfqAttachmentContent One email attachment's bytes (preview/download).
+	// (GET /v1/rfqs/{rfqId}/attachments/{attachmentId}/content)
+	GetRfqAttachmentContent(ctx context.Context, request GetRfqAttachmentContentRequestObject) (GetRfqAttachmentContentResponseObject, error)
 	// GetSession Current user and active organization.
 	// (GET /v1/session)
 	GetSession(ctx context.Context, request GetSessionRequestObject) (GetSessionResponseObject, error)
@@ -4324,6 +4652,33 @@ func (sh *strictHandler) GetQuoteDetail(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// GetQuotePdf operation middleware
+func (sh *strictHandler) GetQuotePdf(w http.ResponseWriter, r *http.Request, quoteID openapi_types.UUID, params GetQuotePdfParams) {
+	var request GetQuotePdfRequestObject
+
+	request.QuoteID = quoteID
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetQuotePdf(ctx, request.(GetQuotePdfRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetQuotePdf")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetQuotePdfResponseObject); ok {
+		if err := validResponse.VisitGetQuotePdfResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ReprocessRfq operation middleware
 func (sh *strictHandler) ReprocessRfq(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params ReprocessRfqParams) {
 	var request ReprocessRfqRequestObject
@@ -4344,6 +4699,34 @@ func (sh *strictHandler) ReprocessRfq(w http.ResponseWriter, r *http.Request, id
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReprocessRfqResponseObject); ok {
 		if err := validResponse.VisitReprocessRfqResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRfqAttachmentContent operation middleware
+func (sh *strictHandler) GetRfqAttachmentContent(w http.ResponseWriter, r *http.Request, rfqID openapi_types.UUID, attachmentID openapi_types.UUID, params GetRfqAttachmentContentParams) {
+	var request GetRfqAttachmentContentRequestObject
+
+	request.RfqID = rfqID
+	request.AttachmentID = attachmentID
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRfqAttachmentContent(ctx, request.(GetRfqAttachmentContentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRfqAttachmentContent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRfqAttachmentContentResponseObject); ok {
+		if err := validResponse.VisitGetRfqAttachmentContentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

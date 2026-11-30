@@ -44,13 +44,16 @@ func webConfig() *platform.Config {
 	}
 }
 
-// rig bundles the mounted surface with the test's clock and store.
+// rig bundles the mounted surface with the test's clock, store and
+// object storage — storage is the fake the binary-content tests seed
+// bytes into.
 type rig struct {
-	mux   *http.ServeMux
-	db    *tenantdb.DB
-	store *platform.Store
-	cfg   *platform.Config
-	now   time.Time
+	mux     *http.ServeMux
+	db      *tenantdb.DB
+	store   *platform.Store
+	storage *platform.FakeStorage
+	cfg     *platform.Config
+	now     time.Time
 }
 
 // newRig builds the production mount chain: the strict surface with the
@@ -60,20 +63,23 @@ func newRig(t *testing.T, now time.Time) *rig {
 	t.Helper()
 	db := testenv.Open(t)
 	store := platform.NewStore(db.Pool())
+	storage := platform.NewFakeStorage()
 	cfg := webConfig()
 	endpoints := auth.NewEndpoints(cfg, store, store.InStorePgxTx, db,
 		func(context.Context, pgx.Tx, uuid.UUID) error { return nil },
 		platform.NewLimiter(30, time.Hour, time.Now),
 		platform.NewLimiter(5, time.Hour, time.Now),
 		time.Now)
-	endpoints.Web = webapi.NewEndpoints(db, store, cfg, func() time.Time { return now })
+	endpoints.Web = webapi.NewEndpoints(db, store, storage, cfg, func() time.Time { return now })
 	srv := auth.NewServer(endpoints)
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/session", platform.Authenticate(cfg)(webapi.OrgHints(srv)))
 	mux.Handle("POST /v1/session/organization", platform.Authenticate(cfg)(srv))
 	mux.Handle("GET /v1/inbox/quotes", platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(srv)))
 	mux.Handle("GET /v1/quotes/{quoteId}", platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(srv)))
-	return &rig{mux: mux, db: db, store: store, cfg: cfg, now: now}
+	mux.Handle("GET /v1/quotes/{quoteId}/pdf", platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(srv)))
+	mux.Handle("GET /v1/rfqs/{rfqId}/attachments/{attachmentId}/content", platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(srv)))
+	return &rig{mux: mux, db: db, store: store, storage: storage, cfg: cfg, now: now}
 }
 
 // accessCookie mints a real qp_access for the user — the same transport
@@ -182,6 +188,7 @@ func seedRfq(t *testing.T, db *tenantdb.DB, org uuid.UUID, o rfqSeed) uuid.UUID 
 // status, the approval stamp, the render key and the sent marker are the
 // levers the approval-block proofs pull.
 type quoteSeed struct {
+	quoteNumber   string
 	version       int
 	status        string
 	margin        string
@@ -220,6 +227,10 @@ func seedQuoteRow(t *testing.T, db *tenantdb.DB, org, rfqID uuid.UUID, o quoteSe
 	if version == 0 {
 		version = 1
 	}
+	number := o.quoteNumber
+	if number == "" {
+		number = "T-" + uuid.NewString()[:8]
+	}
 	var id uuid.UUID
 	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
@@ -230,9 +241,26 @@ func seedQuoteRow(t *testing.T, db *tenantdb.DB, org, rfqID uuid.UUID, o quoteSe
 				 sent_outbound_message_id)
 			VALUES ($1, $2, $3, $4, $5::app.quote_status, $6, $7, $8, $9, $10, $11, $12, $13)
 			RETURNING id`,
-			org, rfqID, "T-"+uuid.NewString()[:8], version, status,
+			org, rfqID, number, version, status,
 			o.cost, o.margin, o.price, o.conf, o.pricingJSON, o.approvedAt,
 			o.pdfKey, o.sentMessageID).Scan(&id)
+	}))
+	return id
+}
+
+// seedAttachment inserts one rfq_attachments row inside the tenant tx and
+// returns its id — the value EmailAttachment.id carries and the content
+// endpoint's path takes. mime nil seeds a NULL mime_type.
+func seedAttachment(t *testing.T, db *tenantdb.DB, org, rfqID uuid.UUID, filename, storageKey string, mime *string, size int64) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			INSERT INTO app.rfq_attachments
+				(organization_id, rfq_id, filename, storage_key, mime_type, size_bytes)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			RETURNING id`,
+			org, rfqID, filename, storageKey, mime, size).Scan(&id)
 	}))
 	return id
 }
