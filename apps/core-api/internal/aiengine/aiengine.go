@@ -265,8 +265,10 @@ func (e *EngineError) Error() string {
 }
 
 // Transient reports whether retrying may succeed: transport errors, 408
-// (request timeout), 425 (too early), 429 (rate limited) and 5xx. Contract
-// violations are never transient.
+// (request timeout), 425 (too early), 429 (rate limited), 5xx, and — for
+// render_quote only — 404, which means the engine image still predates
+// the route while the deploy rolls out (see apps/ai-engine README).
+// Contract violations are never transient.
 func (e *EngineError) Transient() bool {
 	if e.Contract {
 		return false
@@ -276,6 +278,8 @@ func (e *EngineError) Transient() bool {
 		return true
 	case http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
 		return true
+	case http.StatusNotFound:
+		return e.Op == "render_quote" // The renderer route may not be deployed yet.
 	}
 	return e.StatusCode >= 500
 }

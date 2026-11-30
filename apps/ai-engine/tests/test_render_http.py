@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import re
 
 import httpx
 import pytest
@@ -144,8 +145,18 @@ def test_quote_html_renders_pinned_groups_only() -> None:
 
     html = quote_html(request)
 
-    # Sell-side pinned payload, pt-BR formatting.
-    assert "USD 1.033,03" in html
+    # Sell-side pinned payload, pt-BR formatting — each row and the
+    # group subtotal are asserted tag-scoped so a swapped or missing
+    # amount cannot pass.
+    assert re.search(
+        r'<td>Ocean freight</td>\s*<td class="amount">USD 1\.001,02</td>', html
+    )
+    assert re.search(
+        r'<td>Premium freight service</td>\s*<td class="amount">USD 32,01</td>',
+        html,
+    )
+    assert html.count('<div class="subtotal">Subtotal: USD 1.033,03</div>') == 1
+    assert html.count('<div class="subtotal">Subtotal: R$ 1.750,45</div>') == 1
     assert "R$ 1.750,45" in html
     assert "15/03/2026" in html
     assert "CNSHA" in html
@@ -183,6 +194,81 @@ def test_quote_html_rejects_invalid_brand_color() -> None:
 
     assert "evil.invalid" not in html
     assert "#14314F" in html
+
+
+def test_render_quote_accepts_empty_pinned_prices() -> None:
+    # A pinned nothing-payable result (Core decides the business case;
+    # the engine only sees empty arrays plus a zero total).
+    payload = quote_request()
+    quote = payload["quote"]
+    assert isinstance(quote, dict)
+    quote.update(
+        lines=[],
+        commercial_groups=[],
+        total_brl="0",
+        incoterm="DDP",
+        assumptions=["DDP_NOTHING_PAYABLE"],
+    )
+
+    response = post_render(payload)
+
+    assert response.status_code == 200
+    pdf = base64.b64decode(response.json()["pdf_b64"], validate=True)
+    assert pdf.startswith(b"%PDF-")
+    request = RenderRequest.model_validate(payload)
+    html = quote_html(request)
+    assert "Nenhuma cobran&ccedil;a se aplica a esta cota&ccedil;&atilde;o." in html
+    assert "Subtotal:" not in html
+    assert "USD" not in html
+    assert "R$" not in html
+
+
+@pytest.mark.parametrize(
+    "lines,groups,total",
+    [
+        (
+            [
+                {
+                    "category": "SURCHARGE",
+                    "description": "x",
+                    "original_currency": "BRL",
+                    "original_amount": "10",
+                    "fx_rate_used": "1",
+                    "sell_amount_brl": "10",
+                    "flags": [],
+                }
+            ],
+            [],
+            "10",
+        ),
+        (
+            [],
+            [
+                {
+                    "group": "LOCAL_FEES",
+                    "currency": "BRL",
+                    "sell_original": "10.00",
+                    "lines": [{"description": "x", "sell_original": "10.00"}],
+                }
+            ],
+            "10",
+        ),
+        ([], [], "10.00"),
+    ],
+    ids=["lines_without_groups", "groups_without_lines", "empty_nonzero_total"],
+)
+def test_render_quote_rejects_inconsistent_empty_pricing(
+    lines: list[object], groups: list[object], total: str
+) -> None:
+    payload = quote_request()
+    quote = payload["quote"]
+    assert isinstance(quote, dict)
+    quote.update(lines=lines, commercial_groups=groups, total_brl=total, incoterm="DDP")
+
+    response = post_render(payload)
+
+    assert response.status_code == 422
+    assert response.json() == {"error": "invalid_render_request"}
 
 
 @pytest.mark.parametrize("category", ["INSURANCE", "DESTINATION_CHARGES"])

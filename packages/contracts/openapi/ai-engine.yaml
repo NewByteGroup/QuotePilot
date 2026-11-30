@@ -241,7 +241,7 @@ paths:
                     equipment_or_unit: { type: string, description: "Omitted for modal without equipment (e.g. LCL)" }
                     lines:
                       type: array
-                      minItems: 1
+                      description: "Empty only when Core pinned a nothing-payable result (DDP import or EXW export) with a zero total — otherwise matches the stored quote rows"
                       items:
                         type: object
                         required: [category, description, original_currency, original_amount,
@@ -267,8 +267,7 @@ paths:
                             items: { type: string }
                     commercial_groups:
                       type: array
-                      minItems: 1
-                      description: "Required sell-only pinned payload the PDF renders — grouped original-currency sale amounts from pricing_result_json. The legacy pricing fields (original_amount, fx_rate_used, sell_amount_brl, total_brl) are internal and must not appear in customer output (RFC-001 §5/6)."
+                      description: "Required sell-only pinned payload the PDF renders — grouped original-currency sale amounts from pricing_result_json. Empty only when Core determined no charges (DDP import or EXW export) with a zero total. The legacy pricing fields (original_amount, fx_rate_used, sell_amount_brl, total_brl) are internal and must not appear in customer output (RFC-001 §5/6)."
                       items: { $ref: "#/components/schemas/RenderCommercialGroup" }
                     total_brl:
                       description: "Decimal final_price_brl — the internal BRL total; legacy field, never printed"

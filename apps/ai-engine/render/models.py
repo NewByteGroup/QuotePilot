@@ -16,10 +16,16 @@ from __future__ import annotations
 
 import datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 Currency = Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")]
 Locode = Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}[A-Z0-9]{3}$")]
@@ -84,12 +90,25 @@ class RenderQuote(_Model):
     origin_locode: Locode
     dest_locode: Locode
     equipment_or_unit: str | None = None
-    lines: Annotated[list[RenderLine], Field(min_length=1)]
-    commercial_groups: Annotated[list[RenderCommercialGroup], Field(min_length=1)]
+    lines: list[RenderLine]
+    commercial_groups: list[RenderCommercialGroup]
     total_brl: Decimal
     overall_confidence: Decimal = Field(ge=0, le=1)
     warnings: list[str]
     assumptions: list[str]
+
+    @model_validator(mode="after")
+    def _check_priced_collections(self) -> Self:
+        # Shape consistency only — Core alone decides which business
+        # cases legitimately carry no charges (a pinned nothing-payable
+        # result); the engine never derives emptiness itself.
+        if bool(self.lines) != bool(self.commercial_groups):
+            raise ValueError(
+                "lines and commercial_groups must both be empty or both be populated"
+            )
+        if not self.lines and self.total_brl != 0:
+            raise ValueError("a quote without charges requires a zero total")
+        return self
 
 
 class RenderOrg(_Model):

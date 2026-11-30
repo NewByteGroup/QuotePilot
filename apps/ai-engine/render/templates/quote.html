@@ -106,6 +106,8 @@ td.amount, th.amount {
   </tbody>
 </table>
 <div class="subtotal">Subtotal: {{ group.sell_original | money(group.currency) }}</div>
+{% else %}
+<p>Nenhuma cobran&ccedil;a se aplica a esta cota&ccedil;&atilde;o.</p>
 {% endfor %}
 <div class="contact">
   {{ org.from_name }} &middot; {{ org.reply_to }}

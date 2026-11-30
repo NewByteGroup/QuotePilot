@@ -12,16 +12,19 @@ package jobs
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/shopspring/decimal"
 
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/aiengine"
+	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/pricing"
 )
 
 // renderPricingDocument is the sell-side slice of the pinned pricing
 // output: the display blocks plus the commercial groups the template
 // iterates.
 type renderPricingDocument struct {
+	status      pricing.Status
 	warnings    []string
 	assumptions []string
 	groups      []aiengine.RenderCommercialGroup
@@ -49,6 +52,7 @@ type pinnedRenderGroup struct {
 // render stage — a projection, not the pricing.Output type, so a
 // cost/FX field can never reach the wire by accident.
 type pinnedRenderPricing struct {
+	Status      pricing.Status      `json:"status"`
 	Warnings    []string            `json:"warnings"`
 	Assumptions []string            `json:"assumptions"`
 	Lines       []pinnedRenderLine  `json:"lines"`
@@ -71,9 +75,10 @@ func decodeRenderPricing(raw []byte, lineCount int) (renderPricingDocument, erro
 	if err := json.Unmarshal(raw, &source); err != nil {
 		return renderPricingDocument{}, fmt.Errorf("decode: %w", err)
 	}
-	if len(source.Lines) != lineCount || lineCount == 0 || len(source.Groups) == 0 {
+	if source.Lines == nil || source.Groups == nil ||
+		len(source.Lines) != lineCount || (lineCount == 0) != (len(source.Groups) == 0) {
 		return renderPricingDocument{}, fmt.Errorf(
-			"got %d pinned lines and %d groups, expected %d lines and at least one group",
+			"got %d pinned lines and %d groups, expected arrays for %d stored lines and groups only when priced lines exist",
 			len(source.Lines), len(source.Groups), lineCount)
 	}
 	lines, err := indexRenderLines(source.Lines)
@@ -82,10 +87,31 @@ func decodeRenderPricing(raw []byte, lineCount int) (renderPricingDocument, erro
 	}
 	groups, err := collectRenderGroups(source.Groups, lines)
 	return renderPricingDocument{
+		status:      source.Status,
 		warnings:    source.Warnings,
 		assumptions: source.Assumptions,
 		groups:      groups,
 	}, err
+}
+
+// isNothingPayableRender reports the one legitimate empty render: a
+// COMPLETE pricing output with no payable charges — a DDP import
+// (DDP_NOTHING_PAYABLE) or an EXW export (EXPORTER_PAYABLE_NONE) —
+// backed by a zero BRL total. Anything else with zero stored lines is
+// drift, so the empty document is gated on the pinned status, the
+// derived shipment terms and the pinned assumption marker together.
+func isNothingPayableRender(q renderQuote, ship renderShipment, doc renderPricingDocument) bool {
+	if doc.status != pricing.StatusComplete || !q.FinalPriceBRL.IsZero() {
+		return false
+	}
+	switch {
+	case ship.direction == string(pricing.DirectionImport) && ship.incoterm == string(pricing.IncotermDDP):
+		return slices.Contains(doc.assumptions, string(pricing.AssumptionDDPNothingPayable))
+	case ship.direction == string(pricing.DirectionExport) && ship.incoterm == string(pricing.IncotermEXW):
+		return slices.Contains(doc.assumptions, string(pricing.AssumptionExporterPayableNone))
+	default:
+		return false
+	}
 }
 
 // indexRenderLines buckets the pinned lines by (group, currency),

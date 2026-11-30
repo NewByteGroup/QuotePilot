@@ -177,10 +177,6 @@ func (w *RfqRenderWorker) assemble(ctx context.Context, tx pgx.Tx, args RenderAr
 	if err != nil {
 		return nil, fmt.Errorf("jobs: rfq_render: line items on %s: %w", q.ID, err)
 	}
-	if len(lines) == 0 {
-		// A COMPLETE quote always committed its lines with the row (S3b).
-		return nil, drift("quote %s has no line items", q.ID)
-	}
 	doc, err := decodeRenderPricing(q.PricingJSON, len(lines))
 	if err != nil {
 		return nil, drift("pricing_result_json on %s: %s", q.ID, err)
@@ -188,6 +184,12 @@ func (w *RfqRenderWorker) assemble(ctx context.Context, tx pgx.Tx, args RenderAr
 	ship, err := w.loadShipment(ctx, tx, q.RfqID)
 	if err != nil {
 		return nil, err // already classified (drift or transient)
+	}
+	if len(lines) == 0 && !isNothingPayableRender(q, ship, doc) {
+		// A COMPLETE quote always committed its lines with the row (S3b);
+		// the single exception is a pinned nothing-payable result (DDP
+		// import / EXW export) — anything else is stored drift.
+		return nil, drift("quote %s has no line items without a pinned zero-charge result", q.ID)
 	}
 	org, branding, err := loadRenderOrg(ctx, tx)
 	if err != nil {
@@ -432,7 +434,7 @@ func loadRenderLines(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) ([]aieng
 		return nil, err
 	}
 	defer rows.Close()
-	var lines []aiengine.RenderLine
+	lines := make([]aiengine.RenderLine, 0) // the wire sends [], never null
 	for rows.Next() {
 		var l aiengine.RenderLine
 		var flags []byte

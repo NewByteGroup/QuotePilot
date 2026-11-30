@@ -28,6 +28,15 @@
         "fx_rate_used": "1",
         "sell_amount_brl": "1750.45",
         "flags": []
+      },
+      {
+        "category": "INTL_FREIGHT",
+        "description": "Premium freight service",
+        "original_currency": "USD",
+        "original_amount": "30",
+        "fx_rate_used": "5.45",
+        "sell_amount_brl": "174.45",
+        "flags": []
       }
     ],
     "commercial_groups": [
@@ -36,7 +45,8 @@
         "currency": "USD",
         "sell_original": "1033.03",
         "lines": [
-          { "description": "Ocean freight", "sell_original": "1033.03" }
+          { "description": "Ocean freight", "sell_original": "1001.02" },
+          { "description": "Premium freight service", "sell_original": "32.01" }
         ]
       },
       {

@@ -374,6 +374,35 @@ func TestHTTPRenderQuotePayloadValidated(t *testing.T) {
 	}
 }
 
+// TestHTTPRenderQuoteRetriesMissingRouteOnly: a 404 is transient for
+// render_quote alone — the engine image may still predate the route
+// while the deploy rolls out; every other operation classifies 404 as
+// the deterministic refusal it is.
+func TestHTTPRenderQuoteRetriesMissingRouteOnly(t *testing.T) {
+	srv := newFakeEngine(t, 404, map[string]any{"error": "not found"})
+	c := newClient(srv)
+	_, err := c.RenderQuote(context.Background(), aiengine.RenderRequest{})
+	require.Error(t, err)
+	var ee *aiengine.EngineError
+	require.ErrorAs(t, err, &ee)
+	assert.Equal(t, 404, ee.StatusCode)
+	assert.True(t, aiengine.IsTransient(err),
+		"render_quote 404 retries while the engine rolls out")
+
+	srv = newFakeEngine(t, 422, map[string]any{"error": "invalid"})
+	c = newClient(srv)
+	_, err = c.RenderQuote(context.Background(), aiengine.RenderRequest{})
+	require.Error(t, err)
+	assert.False(t, aiengine.IsTransient(err), "a real 422 refusal is not transient")
+
+	srv = newFakeEngine(t, 404, map[string]any{"error": "not found"})
+	c = newClient(srv)
+	_, err = c.Classify(context.Background(), aiengine.ClassifyRequest{})
+	require.Error(t, err)
+	assert.False(t, aiengine.IsTransient(err),
+		"404 stays deterministic for every other operation")
+}
+
 // TestHTTPRenderQuoteErrors: the shared taxonomy applies — transient
 // statuses retry, a schema-invalid body violates the contract, and the
 // unconfigured stub fails loudly.
