@@ -251,6 +251,28 @@ const coreWorkflowHandlers = [
     }
     return response(200).json(buildQuoteDetail(quote, session.organization))
   }),
+  http.post('/v1/rfqs/{id}/reprocess', ({ params, response }) => {
+    const quote = organizationQuotes(new Date()).find((item) => item.id === params.id)
+    if (!quote) {
+      return response(404).json({ error: 'not_found', message: 'RFQ not found' })
+    }
+    if (quote.status === 'awaiting_review') {
+      return response(202).json({ status: 'accepted', resumed_stage: 'rfq_price' })
+    }
+    const detail = buildQuoteDetail(quote, session.organization)
+    if (
+      quote.status === 'ready_to_send' &&
+      detail.approval.quoteVersionId !== null &&
+      !detail.approval.pdfReady
+    ) {
+      return response(202).json({ status: 'accepted', resumed_stage: 'rfq_render' })
+    }
+    return response(409).json({
+      error: 'rfq_not_parked',
+      message: 'RFQ is not parked',
+      status: quote.status.toUpperCase(),
+    })
+  }),
   // Binary endpoints drop the contract wrapper (it models `format: binary` as
   // a JSON-string body type) and use plain MSW, same as the auth routes —
   // path params switch to MSW's `:param` syntax with the full API base URL.
