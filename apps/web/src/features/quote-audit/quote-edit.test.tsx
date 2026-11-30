@@ -116,7 +116,7 @@ function installQuoteHandlers(
 
 describe('QuoteEditAction', () => {
   it.each(['OWNER', 'PRICING_ANALYST'] as const)(
-    'enables Editar valores for %s on editable DRAFT and keeps approve/reject disabled',
+    'enables Editar valores alongside Reprovar and Aprovar e enviar for %s on editable DRAFT',
     async (role) => {
       const { quote, detail } = editableQuoteFixture()
       installRole(role)
@@ -126,8 +126,8 @@ describe('QuoteEditAction', () => {
 
       const editButton = await screen.findByRole('button', { name: 'Editar valores' })
       expect(editButton).toBeEnabled()
-      expect(screen.getByRole('button', { name: 'Aprovar e enviar' })).toBeDisabled()
-      expect(screen.getByRole('button', { name: 'Reprovar' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Aprovar e enviar' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Reprovar' })).toBeEnabled()
     },
   )
 

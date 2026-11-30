@@ -88,13 +88,7 @@ export function QuoteAuditPage() {
 
       <div className="grid items-start gap-4 xl:grid-cols-2">
         <EmailPanel email={email} extraction={extraction} now={now} />
-        <PricePanel
-          key={quote.id}
-          rfqId={quote.id}
-          pricing={pricing}
-          status={quote.status}
-          approval={approval}
-        />
+        <PricePanel key={quote.id} rfqId={quote.id} pricing={pricing} approval={approval} />
       </div>
     </main>
   )

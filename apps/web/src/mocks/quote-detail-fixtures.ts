@@ -201,10 +201,6 @@ function syntheticLineItemId(rfqNumber: number, sectionIndex: number, itemIndex:
   return `22222222-${rfqSuffix}-4000-8000-${itemSuffix}`
 }
 
-function syntheticQuoteVersionId(rfqNumber: number): string {
-  return `11111111-2222-4333-8444-${String(rfqNumber).padStart(12, '0')}`
-}
-
 function pricingFor(quote: Schemas['InboxQuote']): Schemas['PriceComposition'] | null {
   if (!quote.estimatedTotal || quote.confidencePercent === null) return null
   const totalCents = moneyToCents(quote.estimatedTotal)
@@ -249,17 +245,22 @@ function emailDomainFor(customerName: string): string {
   return `${slug}.com.br`
 }
 
+function derivedVersionId(quote: Schemas['InboxQuote']): string {
+  const suffix = String(quote.rfqNumber).padStart(12, '0')
+  const candidate = `a1b2c3d4-e5f6-4a7b-8c9d-${suffix}`
+  return candidate === quote.id ? `b2c3d4e5-f6a7-4b8c-9d0e-${suffix}` : candidate
+}
+
 // The approval block mirrors what the real detail endpoint derives:
 // sent quotes are already_approved/sent, ready_to_send ones are an
 // approvable rendered draft, anything earlier has no version yet.
 function approvalFor(quote: Schemas['InboxQuote']): Schemas['QuoteApproval'] {
   const sent = quote.status === 'sent'
   const approvable = quote.status === 'ready_to_send'
-  const versionId =
-    quote.quoteVersionId ?? (approvable || sent ? syntheticQuoteVersionId(quote.rfqNumber) : null)
+  const hasVersion = Boolean(quote.quoteVersionId) || approvable || sent
   return {
-    quoteVersionId: versionId,
-    version: versionId ? 1 : null,
+    quoteVersionId: quote.quoteVersionId ?? (hasVersion ? derivedVersionId(quote) : null),
+    version: hasVersion ? 1 : null,
     readiness: sent
       ? { ready: false, reason: 'already_approved' }
       : approvable
