@@ -95,6 +95,7 @@ describe('core nullable quote render regression', () => {
           label,
           detail: null,
           inferred: false,
+          lineItemId: null,
           amount: { amount: '850.00', currency: 'BRL' },
         },
       ],

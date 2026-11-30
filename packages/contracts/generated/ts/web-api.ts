@@ -564,7 +564,16 @@ export interface components {
             label: string;
             detail: string | null;
             amount: components["schemas"]["Money"];
+            usdAmount?: components["schemas"]["Money"] | null;
             inferred: boolean;
+            /**
+             * Format: uuid
+             * @description Mirrors core-api.yaml PriceItem — the persisted app.quote_line_items
+             *     id for this line on the returned quote version (the edit handle from
+             *     issue #122). Null only on contract drift between stored line rows
+             *     and the pricing output.
+             */
+            lineItemId: string | null;
         };
         /** @description Percentage as a decimal string (no floats), e.g. "12.0". */
         DecimalPercent: string;

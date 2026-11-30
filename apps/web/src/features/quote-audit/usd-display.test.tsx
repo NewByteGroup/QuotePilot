@@ -36,6 +36,7 @@ function usdWorkspaceFixture(withDisplay: boolean) {
             label: 'Terminal',
             detail: 'THC',
             inferred: false,
+            lineItemId: null,
             amount: { amount: '1400', currency: 'BRL' },
             usdAmount: withDisplay ? { amount: '280.00', currency: 'USD' } : null,
           },

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -276,15 +275,10 @@ func (w *RfqPriceWorker) commitQuote(ctx context.Context, tx pgx.Tx, args PriceA
 		WHERE rfq_id = $1 AND status = 'DRAFT'`, rfq.ID); err != nil {
 		return fmt.Errorf("jobs: rfq_price: supersede drafts on %s: %w", rfq.ID, err)
 	}
-	seq, err := allocQuoteSeq(ctx, tx, args.OrganizationID)
+	number, err := NextQuoteNumber(ctx, tx, args.OrganizationID, in.PricedAt.Year())
 	if err != nil {
-		return fmt.Errorf("jobs: rfq_price: org_quote_counters: %w", err)
+		return fmt.Errorf("jobs: rfq_price: %w", err)
 	}
-	slug, err := orgSlug(ctx, tx)
-	if err != nil {
-		return fmt.Errorf("jobs: rfq_price: org slug: %w", err)
-	}
-	number := fmt.Sprintf("%s-%d-%04d", strings.ToUpper(slug), in.PricedAt.Year(), seq)
 	fallback := composeFallbackReason(in.Modal, in.CarrierOffer != nil, out)
 	pricingJSON, err := pricingResultJSON(out, fallback)
 	if err != nil {

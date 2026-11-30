@@ -274,6 +274,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/quotes/{id}/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Edit line sell amounts — supersedes the draft into a new version.
+         * @description The analyst's manual correction (issue #122): `Authenticate` +
+         *     `ResolveTenant` + `RequireRole(OWNER, PRICING_ANALYST)` — the
+         *     same narrowed set as rejection. Inside one tenant transaction
+         *     the handler row-locks the version, refuses a `SUPERSEDED`
+         *     version (409 `quote_superseded`) and every version that is no
+         *     longer an unapproved `DRAFT` (409 `quote_not_draft`), then
+         *     creates version+1 as `DRAFT` with the same RFQ, the same pinned
+         *     `public_snapshot_id`s and the same FX rates — only sell amounts
+         *     move. The new version's `pricing_result_json` carries the
+         *     substituted `sell_original`s, recomputed per-line BRL sells at
+         *     each line's pinned `fx_rate_used`, rebuilt per-(group,currency)
+         *     totals and a rebuilt pinned USD display off the stored PTAX
+         *     pins — never a live FX fetch (a version whose display was
+         *     missing keeps it missing). `total_cost_brl` is untouched,
+         *     `final_price_brl` re-derives as the sum of the rounded line
+         *     sells (the migration-0002 invariant) and `target_margin` stays
+         *     the pinned rule input. The locked version retires to SUPERSEDED
+         *     and `quote.edited` audits actor, note and per-line before/after
+         *     — one commit. The new version never inherits `pdf_storage_key`,
+         *     the approval stamp or sent fields, and never enqueues a job; an
+         *     unknown or other-tenant quote id gets the same uniform 404.
+         */
+        post: operations["editQuote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/quotes/{id}/reject": {
         parameters: {
             query?: never;
@@ -732,6 +772,48 @@ export interface components {
             /** @description User UUID of the rejecting analyst. */
             rejected_by_user_id: string;
         };
+        EditQuoteRequest: {
+            /**
+             * @description At least one line sell override. A `line_item_id` the version
+             *     does not carry — or listed twice — fails the whole request
+             *     (422 `validation_failed`): the edit is atomic, never partial.
+             */
+            edits: components["schemas"]["LineSellEdit"][];
+            /**
+             * @description Optional analyst annotation, stored on the `quote.edited`
+             *     audit row's metadata — never a column and never sent to the
+             *     customer.
+             */
+            note?: string;
+        };
+        LineSellEdit: {
+            /**
+             * @description Quote line item UUID (`app.quote_line_items.id`) of THIS
+             *     version. Plain string per the contract's UUID convention —
+             *     the handler validates the shape and the ownership.
+             */
+            line_item_id: string;
+            /**
+             * @description New sell amount in the line's ORIGINAL currency, decimal
+             *     string (never a JSON number — money cannot ride floats).
+             *     Non-negative, at most minor-unit precision, below the
+             *     numeric(14,2) ceiling; violations are 422, not rounding.
+             */
+            amount: string;
+        };
+        EditQuoteResponse: {
+            /** @description New quote version UUID. */
+            id: string;
+            /**
+             * @description Fresh `{slug}-{year}-{seq:04d}` — every version carries its
+             *     own number (UNIQUE per organization), so an edit renumbers
+             *     exactly like a recalculation.
+             */
+            quote_number: string;
+            /** @description Edited version number — the locked version's + 1. */
+            version: number;
+            status: components["schemas"]["QuoteStatus"];
+        };
         /**
          * @description River job kind of the pipeline stage a reprocess resumed — the
          *     `resumed_stage` vocabulary of POST /v1/rfqs/{id}/reprocess.
@@ -1132,6 +1214,16 @@ export interface components {
             amount: components["schemas"]["Money"];
             usdAmount?: components["schemas"]["Money"] | null;
             inferred: boolean;
+            /**
+             * Format: uuid
+             * @description The persisted app.quote_line_items id for this line on the
+             *     returned quote version — the handle `POST /quotes/{id}/edit`
+             *     requires. Each replacement version mints fresh line ids, so
+             *     a client must re-read the detail after every edit (issue
+             *     #122). Null only when the stored line rows and the pricing
+             *     output disagree — contract drift, not a normal state.
+             */
+            lineItemId: string | null;
         };
         /** @description Internal USD equivalent pinned to the quote version; not a billing currency. */
         UsdDisplay: {
@@ -1644,6 +1736,52 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    editQuote: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Organization the request scopes to — required by the middleware, not
+                 *     the binding layer (an absent value reaches ResolveTenant as empty and
+                 *     gets the 400 {"error":"missing_organization"} only after
+                 *     authentication). Also part of the CSRF posture, since a cross-site
+                 *     form cannot set headers (ADR-005 section 4).
+                 */
+                "X-Organization-Id"?: components["parameters"]["OrganizationIdHeader"];
+            };
+            path: {
+                /** @description Quote version UUID (`app.quotes.id`) — the DRAFT to edit. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditQuoteRequest"];
+            };
+        };
+        responses: {
+            /**
+             * @description The created version: fresh id and quote_number, version+1,
+             *     status `DRAFT` — unapproved and unsent by construction.
+             */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditQuoteResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableEntity"];
             500: components["responses"]["InternalError"];
         };
     };

@@ -91,7 +91,7 @@ func TestPriceSectionsMixedCurrency(t *testing.T) {
 				Currency: "USD", SellOriginal: decimal.NewFromInt(200)},
 		},
 	}
-	sections := priceSections(out)
+	sections := priceSections(out, nil)
 	require.Len(t, sections, 1, "one section per distinct group — never one per currency")
 	assert.Equal(t, "Taxas locais", sections[0].Title)
 	require.Len(t, sections[0].Items, 2, "each line appears exactly once, currency per item")

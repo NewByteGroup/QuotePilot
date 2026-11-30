@@ -8,14 +8,15 @@ import (
 )
 
 // QuoteActions is the quote-lifecycle surface the strict server delegates
-// to — internal/quotes provides it (POST /quotes/{id}/approve and
-// /quotes/{id}/reject today). oapi-codegen emits one
+// to — internal/quotes provides it (POST /quotes/{id}/approve, /reject
+// and /edit today). oapi-codegen emits one
 // StrictServerInterface for the whole contract, so this surface must
 // expose each operation even though the handlers live in their own
 // package.
 type QuoteActions interface {
 	ApproveQuote(ctx context.Context, request authapi.ApproveQuoteRequestObject) (authapi.ApproveQuoteResponseObject, error)
 	RejectQuote(ctx context.Context, request authapi.RejectQuoteRequestObject) (authapi.RejectQuoteResponseObject, error)
+	EditQuote(ctx context.Context, request authapi.EditQuoteRequestObject) (authapi.EditQuoteResponseObject, error)
 }
 
 // ApproveQuote forwards to the injected QuoteActions. It is assigned
@@ -39,4 +40,13 @@ func (e *Endpoints) RejectQuote(ctx context.Context, req authapi.RejectQuoteRequ
 		return nil, errors.New("auth: reject quote: actions not wired")
 	}
 	return e.Quotes.RejectQuote(ctx, req)
+}
+
+// EditQuote forwards to the injected QuoteActions — the same delegate
+// object serves every /quotes/{id}/* action (issue #122).
+func (e *Endpoints) EditQuote(ctx context.Context, req authapi.EditQuoteRequestObject) (authapi.EditQuoteResponseObject, error) {
+	if e.Quotes == nil {
+		return nil, errors.New("auth: edit quote: actions not wired")
+	}
+	return e.Quotes.EditQuote(ctx, req)
 }
