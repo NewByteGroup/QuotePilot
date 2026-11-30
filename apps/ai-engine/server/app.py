@@ -30,6 +30,10 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
+from connectors.carrier_offers import (
+    CarrierOfferProvider,
+    CarrierOfferSearchRequest,
+)
 from connectors.openrouter import (
     OpenRouterApiError,
     OpenRouterClient,
@@ -56,6 +60,7 @@ from server.extraction import (
 )
 
 _MAX_REQUEST_BYTES = 128 * 1024
+_CARRIER_OFFER_PATH = "/v1/carrier-offers/search"
 _ANSWER_TIMEOUT_SECONDS = 45
 _FALLBACK_MODEL = "perplexity/pplx-decider-flash-v1.2"
 _PRIMARY_TIMEOUT_SECONDS = 25
@@ -201,6 +206,7 @@ def create_app(
     classifier: InboxClassifier | None = None,
     fallback_classifier: InboxClassifier | None = None,
     extractor: RFQExtraction | None = None,
+    carrier_offer_provider: CarrierOfferProvider | None = None,
 ) -> FastAPI:
     """Build the private classify host.
 
@@ -221,6 +227,7 @@ def create_app(
     _mount_classify(app, expected)
     _mount_extract(app, expected)
     _mount_render(app, expected)
+    _mount_carrier_offer_search(app, expected, carrier_offer_provider)
     return app
 
 
@@ -376,6 +383,73 @@ def _mount_render(app: FastAPI, expected: tuple[bytes, ...]) -> None:
         response = await _render_quote(document)
         # Logs carry correlation/status/timing only — never payloads.
         _log_request(document.correlation_id, "/v1/render/quote", response, started)
+        return response
+
+
+def _log_carrier_offer_error(correlation_id: UUID, exc: Exception) -> None:
+    # Exception class only — the message may carry carrier credentials.
+    _LOG.warning(
+        "%s",
+        json.dumps(
+            {
+                "correlation_id": str(correlation_id),
+                "route": _CARRIER_OFFER_PATH,
+                "error_class": type(exc).__name__,
+            }
+        ),
+    )
+
+
+async def _call_carrier_offer_provider(
+    provider: CarrierOfferProvider, query: CarrierOfferSearchRequest
+) -> JSONResponse:
+    try:
+        result = await provider.search(query)
+        return JSONResponse(result.model_dump(mode="json"))
+    except Exception as exc:
+        _log_carrier_offer_error(query.correlation_id, exc)
+        return _error(502, "carrier_offer_search_failed")
+
+
+async def _search_carrier_offer(
+    provider: CarrierOfferProvider | None, query: CarrierOfferSearchRequest
+) -> JSONResponse:
+    if provider is None:
+        return _error(503, "carrier_offer_provider_unavailable")
+    return await _call_carrier_offer_provider(provider, query)
+
+
+async def _parse_carrier_offer_request(
+    request: Request,
+) -> CarrierOfferSearchRequest | JSONResponse:
+    try:
+        return CarrierOfferSearchRequest.model_validate_json(
+            await _bounded_body(request, 4096)
+        )
+    except RequestTooLarge:
+        return _error(413, "request_too_large")
+    except (ValueError, ClientDisconnect):
+        return _error(422, "invalid_carrier_offer_request")
+
+
+def _mount_carrier_offer_search(
+    app: FastAPI,
+    expected: tuple[bytes, ...],
+    provider: CarrierOfferProvider | None,
+) -> None:
+    # Mount only; no build_app runtime injection — a provider is bound by a
+    # live-wiring follow-up, and without one the route answers 503.
+
+    @app.post(_CARRIER_OFFER_PATH)
+    async def search_carrier_offer(request: Request) -> JSONResponse:
+        started = perf_counter()
+        if not _authorized(request, expected):
+            return _error(401, "unauthorized")
+        parsed = await _parse_carrier_offer_request(request)
+        if isinstance(parsed, JSONResponse):
+            return parsed
+        response = await _search_carrier_offer(provider, parsed)
+        _log_request(parsed.correlation_id, _CARRIER_OFFER_PATH, response, started)
         return response
 
 
