@@ -9,15 +9,19 @@ import (
 
 // WebAPI is the web v1 read surface the strict server delegates to —
 // internal/webapi provides it (GET /v1/session, POST
-// /v1/session/organization, GET /v1/inbox/quotes, GET /v1/quotes/{id}).
+// /v1/session/organization, GET /v1/inbox/quotes, GET /v1/quotes/{id},
+// GET /v1/quotes/{id}/pdf and GET
+// /v1/rfqs/{rfqId}/attachments/{attachmentId}/content).
 // oapi-codegen emits one StrictServerInterface for the whole contract, so
-// this surface must expose all four even though the handlers live in
+// this surface must expose all six even though the handlers live in
 // their own package — the same seam shape as QuoteActions.
 type WebAPI interface {
 	GetSession(ctx context.Context, request authapi.GetSessionRequestObject) (authapi.GetSessionResponseObject, error)
 	SwitchOrganization(ctx context.Context, request authapi.SwitchOrganizationRequestObject) (authapi.SwitchOrganizationResponseObject, error)
 	ListInboxQuotes(ctx context.Context, request authapi.ListInboxQuotesRequestObject) (authapi.ListInboxQuotesResponseObject, error)
 	GetQuoteDetail(ctx context.Context, request authapi.GetQuoteDetailRequestObject) (authapi.GetQuoteDetailResponseObject, error)
+	GetQuotePdf(ctx context.Context, request authapi.GetQuotePdfRequestObject) (authapi.GetQuotePdfResponseObject, error)
+	GetRfqAttachmentContent(ctx context.Context, request authapi.GetRfqAttachmentContentRequestObject) (authapi.GetRfqAttachmentContentResponseObject, error)
 }
 
 // errWebNotWired means cmd/server forgot the post-build Web assignment —
@@ -56,4 +60,20 @@ func (e *Endpoints) GetQuoteDetail(ctx context.Context, req authapi.GetQuoteDeta
 		return nil, errWebNotWired
 	}
 	return e.Web.GetQuoteDetail(ctx, req)
+}
+
+// GetQuotePdf forwards to the injected WebAPI.
+func (e *Endpoints) GetQuotePdf(ctx context.Context, req authapi.GetQuotePdfRequestObject) (authapi.GetQuotePdfResponseObject, error) {
+	if e.Web == nil {
+		return nil, errWebNotWired
+	}
+	return e.Web.GetQuotePdf(ctx, req)
+}
+
+// GetRfqAttachmentContent forwards to the injected WebAPI.
+func (e *Endpoints) GetRfqAttachmentContent(ctx context.Context, req authapi.GetRfqAttachmentContentRequestObject) (authapi.GetRfqAttachmentContentResponseObject, error) {
+	if e.Web == nil {
+		return nil, errWebNotWired
+	}
+	return e.Web.GetRfqAttachmentContent(ctx, req)
 }

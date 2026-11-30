@@ -725,6 +725,162 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /v1/quotes/{quoteId}/pdf:
+    get:
+      operationId: getQuotePdf
+      tags: [web]
+      summary: The current quote version's rendered PDF (preview/download).
+      description: |
+        `Authenticate` + `ResolveTenant`, same chain as
+        `GET /v1/quotes/{quoteId}` — and `quoteId` means exactly what it
+        means there: the RFQ's id (`app.rfq_requests.id` — the inbox item
+        id, stable across quote versions), NOT a quote version id. The
+        PDF served is the current (latest) version's pinned render —
+        `app.quotes.pdf_storage_key` of the newest version.
+
+        The bytes are streamed from object storage server-side: core-api
+        reads the pinned key and copies the object onto the response, so
+        the web client never touches storage and no storage credential or
+        signed URL ever crosses the wire. `Content-Disposition` is
+        `inline; filename="<quote_number>.pdf"` (RFC 6266-quoted) so the
+        browser previews the quote under its number; `Content-Type` is
+        always `application/pdf`.
+
+        An unknown or other-tenant id gets the same uniform 404 as the
+        detail endpoint — RLS makes the row invisible. A quote that
+        exists but whose current version still pins no `pdf_storage_key`
+        (the render has not landed) is the recoverable 409
+        `quote_not_rendered` — the same code approve uses, so the client
+        can retry once the render finishes.
+      security:
+        - qpAccess: []
+      parameters:
+        - name: quoteId
+          in: path
+          required: true
+          description: RFQ UUID (`app.rfq_requests.id` — see operation description).
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/OrganizationIdHeader'
+      responses:
+        '200':
+          description: |
+            The rendered PDF bytes of the current pinned version,
+            streamed from object storage.
+          headers:
+            Content-Disposition:
+              description: '`inline; filename="<quote_number>.pdf"` — the quote number, RFC 6266-quoted.'
+              schema:
+                type: string
+            Cache-Control:
+              description: '`private, no-store` — cookie-authenticated bytes are otherwise heuristically cacheable by shared caches.'
+              schema:
+                type: string
+            X-Content-Type-Options:
+              description: '`nosniff` — the declared pdf media type is authoritative.'
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/rfqs/{rfqId}/attachments/{attachmentId}/content:
+    get:
+      operationId: getRfqAttachmentContent
+      tags: [web]
+      summary: One email attachment's bytes (preview/download).
+      description: |
+        `Authenticate` + `ResolveTenant`, same chain as
+        `GET /v1/quotes/{quoteId}`. `rfqId` is the RFQ's id
+        (`app.rfq_requests.id` — the same value the inbox and the audit
+        detail call `quoteId`) and `attachmentId` is the
+        `app.rfq_attachments.id` the detail's `EmailAttachment.id`
+        carries.
+
+        The bytes are streamed from object storage server-side: core-api
+        reads the row's `storage_key` and copies the object onto the
+        response, so the web client never touches storage and no storage
+        credential or signed URL ever crosses the wire. The served
+        `Content-Type` is the attachment's stored `mime_type` —
+        attacker-controlled metadata the mail declared, never verified
+        against the bytes — validated before it reaches the header, with
+        `application/octet-stream` as the fallback when the column is
+        NULL, empty, unparseable or header-unsafe (the contract can only
+        name the fallback). `Content-Disposition` is `inline` with the
+        original filename, RFC 6266/5987-encoded so a hostile or
+        non-ASCII filename cannot break header quoting.
+
+        The uniform 404 covers every miss indistinguishably: an unknown
+        or other-tenant RFQ id, an unknown or other-tenant attachment id,
+        and an attachment that belongs to a different RFQ — RLS makes
+        cross-tenant rows invisible and the rfq_id join condition makes
+        foreign-RFQ rows invisible, so nothing in the response reveals
+        which case it was.
+      security:
+        - qpAccess: []
+      parameters:
+        - name: rfqId
+          in: path
+          required: true
+          description: RFQ UUID (`app.rfq_requests.id`).
+          schema:
+            type: string
+            format: uuid
+        - name: attachmentId
+          in: path
+          required: true
+          description: Attachment UUID (`app.rfq_attachments.id`).
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/OrganizationIdHeader'
+      responses:
+        '200':
+          description: |
+            The attachment bytes, streamed from object storage under the
+            validated stored `mime_type` (`application/octet-stream` when
+            the row carries none or the stored value cannot safely reach
+            a header).
+          headers:
+            Content-Disposition:
+              description: '`inline` with the original filename, RFC 6266/5987-encoded.'
+              schema:
+                type: string
+            Cache-Control:
+              description: '`private, no-store` — cookie-authenticated bytes are otherwise heuristically cacheable by shared caches.'
+              schema:
+                type: string
+            X-Content-Type-Options:
+              description: '`nosniff` — the stored mime type is authoritative; the browser must not second-guess it into something scriptable.'
+              schema:
+                type: string
+            Content-Security-Policy:
+              description: '`sandbox; default-src ''none''` — emitted only when the served `Content-Type` is a browser-active document type (`text/html`, `image/svg+xml`, `application/xhtml+xml`, `text/xml`, `application/xml` or any `+xml` suffix type): inline markup must never execute script in the core-api origin where the session cookies are first-party. Passive types (PDF, images, plain text, the octet-stream fallback) omit the header.'
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /v1/rfqs/{id}/reprocess:
     post:
       operationId: reprocessRfq
@@ -1919,10 +2075,27 @@ components:
           enum: [none, extracted, inferred]
     EmailAttachment:
       type: object
-      required: [fileName, sizeBytes]
+      required: [id, fileName, mimeType, sizeBytes]
       properties:
+        id:
+          type: string
+          format: uuid
+          description: |
+            `app.rfq_attachments.id` — the attachment half of the path of
+            `GET /v1/rfqs/{rfqId}/attachments/{attachmentId}/content`
+            (the RFQ half is the detail's own quoteId).
         fileName:
           type: string
+        mimeType:
+          type: string
+          nullable: true
+          description: |
+            The MIME type the inbound mail declared; null when the mail
+            carried none. It is attacker-controlled metadata, never
+            verified against the bytes — the content endpoint validates
+            it before it reaches a header, with `application/octet-stream`
+            as the fallback when it is null, empty, unparseable or
+            header-unsafe.
         sizeBytes:
           type: integer
           minimum: 0
