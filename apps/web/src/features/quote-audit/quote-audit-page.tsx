@@ -53,7 +53,7 @@ export function QuoteAuditPage() {
     )
   }
 
-  const { quote, email, extraction, pricing } = detail.data
+  const { quote, approval, email, extraction, pricing } = detail.data
   return (
     <main className="min-w-0 flex-1 space-y-5 p-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -88,7 +88,13 @@ export function QuoteAuditPage() {
 
       <div className="grid items-start gap-4 xl:grid-cols-2">
         <EmailPanel email={email} extraction={extraction} now={now} />
-        <PricePanel key={quote.id} pricing={pricing} status={quote.status} />
+        <PricePanel
+          key={quote.id}
+          rfqId={quote.id}
+          pricing={pricing}
+          status={quote.status}
+          approval={approval}
+        />
       </div>
     </main>
   )

@@ -239,15 +239,23 @@ function emailDomainFor(customerName: string): string {
   return `${slug}.com.br`
 }
 
+function deterministicVersionId(quote: Schemas['InboxQuote']): string {
+  const rfqSuffix = String(quote.rfqNumber).padStart(12, '0')
+  const candidate = `11111111-2222-4333-8444-${rfqSuffix}`
+  return candidate === quote.id ? `22222222-3333-4444-8555-${rfqSuffix}` : candidate
+}
+
 // The approval block mirrors what the real detail endpoint derives:
 // sent quotes are already_approved/sent, ready_to_send ones are an
 // approvable rendered draft, anything earlier has no version yet.
 function approvalFor(quote: Schemas['InboxQuote']): Schemas['QuoteApproval'] {
   const sent = quote.status === 'sent'
   const approvable = quote.status === 'ready_to_send'
+  const versionId =
+    quote.quoteVersionId ?? (approvable || sent ? deterministicVersionId(quote) : null)
   return {
-    quoteVersionId: quote.quoteVersionId ?? (approvable || sent ? quote.id : null),
-    version: quote.quoteVersionId || approvable || sent ? 1 : null,
+    quoteVersionId: versionId,
+    version: versionId ? 1 : null,
     readiness: sent
       ? { ready: false, reason: 'already_approved' }
       : approvable
