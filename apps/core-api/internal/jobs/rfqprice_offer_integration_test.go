@@ -4,8 +4,7 @@ package jobs_test
 // #73): a PER_CONTAINER wire offer checkpointed by rfq_fetch_rates must
 // reload through pricing.CarrierOffer and extend each charge by the
 // container count exactly once — the totals below are 2× the wire
-// amounts. uniqueDest keeps the test's rows isolated on a shared dev
-// database, same as the snapshot tests.
+// amounts. Its terminal-band fixture uses a reserved test destination.
 
 import (
 	"context"
@@ -47,7 +46,8 @@ func TestRfqPriceReloadsPerContainerOffer(t *testing.T) {
 
 func seedCarrierBasisRFQ(t *testing.T, db *tenantdb.DB, org uuid.UUID) uuid.UUID {
 	t.Helper()
-	dest := uniqueDest()
+	// Keep this fixture outside the hex-only destinations used by the snapshot tests.
+	const dest = "BRXYZ"
 	rfq := seedPricedRFQ(t, db, org, extractionDoc(fobFields(dest)), "0.9000")
 	seedPriceRule(t, db, org, "ALL", "", "", "0.1800", "")
 	seedFOBRoute(t, db, org, dest)
@@ -62,14 +62,14 @@ func assertCarrierBasisQuote(t *testing.T, db *tenantdb.DB, org, rfq uuid.UUID) 
 	quotes := loadQuotes(t, db, org, rfq)
 	require.Len(t, quotes, 1)
 	require.NotNil(t, quotes[0].CarrierOffer)
-	totals := map[string]string{}
+	var lines []string
 	for _, line := range loadLines(t, db, org, quotes[0].ID) {
 		if line.SourceType == string(pricing.SourceCarrierOffer) {
-			totals[line.Category] = line.Amount
+			lines = append(lines, line.Category+":"+line.Amount)
 		}
 	}
-	assert.Equal(t, map[string]string{
-		string(pricing.CategoryIntlFreight): "1800.0000",
-		string(pricing.CategorySurcharge):   "50.0000",
-	}, totals)
+	assert.ElementsMatch(t, []string{
+		string(pricing.CategoryIntlFreight) + ":1800.0000",
+		string(pricing.CategorySurcharge) + ":50.0000",
+	}, lines)
 }
