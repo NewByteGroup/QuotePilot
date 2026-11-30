@@ -281,8 +281,11 @@ export interface paths {
          *     `RequireRole(OWNER, ADMIN, PRICING_ANALYST)` — the same user may
          *     prepare and approve. Inside one tenant transaction the handler
          *     row-locks the quote, refuses a `SUPERSEDED` version (409
-         *     `quote_superseded`) and a negative-margin price (409
-         *     `negative_margin`, audited as `quote.approve_refused`), stamps
+         *     `quote_superseded`), a negative-margin price (409
+         *     `negative_margin`, audited as `quote.approve_refused`) and a
+         *     version whose `pdf_storage_key` is still empty (409
+         *     `quote_not_rendered` — recoverable, retry once the render
+         *     lands), stamps
          *     `approved_at`/`approved_by_user_id`/`approved_via='api'`, audits
          *     `quote.approved` and enqueues the S5 `quote_send` job — one commit.
          *     Re-approving an already-approved version is an idempotent no-op
@@ -775,10 +778,10 @@ export interface components {
         };
         ApproveConflict: {
             /**
-             * @description `quote_superseded` (a recalculation retired this version — approve the latest) or `negative_margin` (the pinned price is below cost).
+             * @description `quote_superseded` (a recalculation retired this version — approve the latest), `negative_margin` (the pinned price is below cost) or `quote_not_rendered` (the PDF has not landed yet — retry once it does).
              * @enum {string}
              */
-            error: "quote_superseded" | "negative_margin";
+            error: "quote_superseded" | "negative_margin" | "quote_not_rendered";
             /** @description Human-readable failure detail safe to display. */
             message: string;
         };
@@ -1288,7 +1291,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Two refusals, distinguished by `error`. `quote_superseded` is the permanent one — this version was retired by a recalculation, so reload the quote and approve the latest version's id instead. `negative_margin` is the below-cost block (audited as `quote.approve_refused`) — the price must be repriced above cost before approval can pass. */
+            /** @description Three refusals, distinguished by `error`. `quote_superseded` is the permanent one — this version was retired by a recalculation, so reload the quote and approve the latest version's id instead. `negative_margin` is the below-cost block (audited as `quote.approve_refused`) — the price must be repriced above cost before approval can pass. `quote_not_rendered` is the recoverable one — the version's PDF is not rendered yet, so retry once the render lands. */
             409: {
                 headers: {
                     [name: string]: unknown;

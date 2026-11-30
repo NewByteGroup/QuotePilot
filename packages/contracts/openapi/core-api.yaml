@@ -387,8 +387,11 @@ paths:
         `RequireRole(OWNER, ADMIN, PRICING_ANALYST)` — the same user may
         prepare and approve. Inside one tenant transaction the handler
         row-locks the quote, refuses a `SUPERSEDED` version (409
-        `quote_superseded`) and a negative-margin price (409
-        `negative_margin`, audited as `quote.approve_refused`), stamps
+        `quote_superseded`), a negative-margin price (409
+        `negative_margin`, audited as `quote.approve_refused`) and a
+        version whose `pdf_storage_key` is still empty (409
+        `quote_not_rendered` — recoverable, retry once the render
+        lands), stamps
         `approved_at`/`approved_by_user_id`/`approved_via='api'`, audits
         `quote.approved` and enqueues the S5 `quote_send` job — one commit.
         Re-approving an already-approved version is an idempotent no-op
@@ -889,10 +892,12 @@ components:
         the middleware contract of spec section 7; `bad_request` covers
         malformed bodies and `rate_limited` the login bucket (spec section
         8.1 leaves the code unpinned — this contract fixes it).
-        `quote_superseded` and `negative_margin` are the two conflict
-        refusals of quote approval (spec 2026-11-11 section 4);
-        `rfq_not_parked` is the permanent conflict refusal of RFQ
-        reprocess — the RFQ is not in a reprocessable state (its
+        `quote_superseded`, `negative_margin` and `quote_not_rendered`
+        are the conflict refusals of quote approval (spec 2026-11-11
+        section 4) — the last is the recoverable one: the version's PDF
+        has not landed yet, so the client may retry once the render
+        finishes. `rfq_not_parked` is the permanent conflict refusal of
+        RFQ reprocess — the RFQ is not in a reprocessable state (its
         current status rides the 409 body alongside the code).
         `rfq_busy` is the transient one — a live worker holds the
         DRAFT quote's row lock, so retry shortly even when `status`
@@ -907,6 +912,7 @@ components:
         - internal
         - quote_superseded
         - negative_margin
+        - quote_not_rendered
         - rfq_not_parked
         - rfq_busy
     Error:
