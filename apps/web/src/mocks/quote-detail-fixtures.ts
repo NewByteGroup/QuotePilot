@@ -259,6 +259,14 @@ function approvalFor(quote: Schemas['InboxQuote']): Schemas['QuoteApproval'] {
   }
 }
 
+// mockAttachmentId derives a stable uuid-shaped attachment id off the RFQ
+// id, so two mocked RFQs never share one and React keys stay unique per
+// quote — the mock has no real rows to draw them from.
+function mockAttachmentId(rfqId: string, n: number): string {
+  const hex = rfqId.replace(/-/g, '').slice(0, 8) + String(n).padStart(4, '0')
+  return `00000000-0000-4000-8000-${hex}`
+}
+
 export function buildQuoteDetail(
   quote: Schemas['InboxQuote'],
   organization: Schemas['SessionOrganization'],
@@ -273,8 +281,18 @@ export function buildQuoteDetail(
       receivedAt: quote.receivedAt,
       paragraphs: emailParagraphsFor(quote, facts),
       attachments: [
-        { fileName: 'packing-list.pdf', sizeBytes: 182 * 1024 },
-        { fileName: 'commercial-invoice.pdf', sizeBytes: 240 * 1024 },
+        {
+          id: mockAttachmentId(quote.id, 1),
+          fileName: 'packing-list.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 182 * 1024,
+        },
+        {
+          id: mockAttachmentId(quote.id, 2),
+          fileName: 'commercial-invoice.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 240 * 1024,
+        },
       ],
     },
     extraction: extractionFor(quote, facts),
