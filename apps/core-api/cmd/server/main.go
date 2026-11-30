@@ -430,6 +430,18 @@ func buildMux(cfg *platform.Config, store *platform.Store, authSrv, inboxSrv htt
 					platform.RequireRole(
 						platform.RoleOwner, platform.RolePricingAnalyst)(
 						authSrv))))))
+	// POST /quotes/{id}/edit — the analyst's manual sell correction
+	// (issue #122): a new unapproved DRAFT version off the same pins.
+	// The same chain reject mounts — OWNER + PRICING_ANALYST only, so an
+	// ADMIN member gets RequireRole's uniform 403. The strict surface
+	// inside authSrv routes the path to the same Quotes delegate.
+	mux.Handle("POST /quotes/{id}/edit", platform.Correlation(
+		platform.CheckOrigin(cfg)(
+			platform.Authenticate(cfg)(
+				platform.ResolveTenant(store)(
+					platform.RequireRole(
+						platform.RoleOwner, platform.RolePricingAnalyst)(
+						authSrv))))))
 	// The web v1 read surface (core-api.yaml's web tag). The session pair
 	// mounts Authenticate only — GET /v1/session resolves its own org hint
 	// (OrgHints plants header + qp_org for the handler's fallback chain)

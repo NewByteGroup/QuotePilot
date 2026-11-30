@@ -236,6 +236,10 @@ const (
 	// ladder's flat MIN charge — the minimum floor bound, or the whole
 	// charge on a MIN-only ladder.
 	FlagAirMinApplied = "AIR_MIN_APPLIED"
+	// MANUAL_EDIT marks a line whose sell was set by an analyst edit
+	// (POST /quotes/{id}/edit, issue #122) rather than by the engine —
+	// the audit view can tell hand-tuned sells from priced ones.
+	FlagManualEdit = "MANUAL_EDIT"
 )
 
 // FX source keys the worker writes on FXRate rows (spec §6).

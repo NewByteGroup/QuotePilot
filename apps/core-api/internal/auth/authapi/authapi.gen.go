@@ -424,6 +424,41 @@ type ApproveQuoteResponse struct {
 // DecimalPercent Percentage as a decimal string (no floats), e.g. "12.0".
 type DecimalPercent = string
 
+// EditQuoteRequest defines model for EditQuoteRequest.
+type EditQuoteRequest struct {
+	// Edits At least one line sell override. A `line_item_id` the version
+	// does not carry — or listed twice — fails the whole request
+	// (422 `validation_failed`): the edit is atomic, never partial.
+	Edits []LineSellEdit `json:"edits"`
+
+	// Note Optional analyst annotation, stored on the `quote.edited`
+	// audit row's metadata — never a column and never sent to the
+	// customer.
+	Note *string `json:"note,omitempty"`
+}
+
+// EditQuoteResponse defines model for EditQuoteResponse.
+type EditQuoteResponse struct {
+	// ID New quote version UUID.
+	ID string `json:"id"`
+
+	// QuoteNumber Fresh `{slug}-{year}-{seq:04d}` — every version carries its
+	// own number (UNIQUE per organization), so an edit renumbers
+	// exactly like a recalculation.
+	QuoteNumber string `json:"quote_number"`
+
+	// Status Mirrors the `app.quote_status` enum (migration 0002; `REJECTED`
+	// arrived with migration 0021). Approval leaves the version `DRAFT`
+	// — the send worker flips it to `APPROVED_SENT`; `SUPERSEDED`
+	// arrives only through recalculation or a sell-amount edit;
+	// `REJECTED` is the terminal analyst refusal of POST
+	// /quotes/{id}/reject.
+	Status QuoteStatus `json:"status"`
+
+	// Version Edited version number — the locked version's + 1.
+	Version int `json:"version"`
+}
+
 // EmailAttachment defines model for EmailAttachment.
 type EmailAttachment struct {
 	FileName  string `json:"fileName"`
@@ -573,6 +608,20 @@ type InboxSummary struct {
 	ReceivedYesterday            int               `json:"receivedYesterday"`
 	ResponseTargetMinutes        int               `json:"responseTargetMinutes"`
 	SLAAtRiskCount               int               `json:"slaAtRiskCount"`
+}
+
+// LineSellEdit defines model for LineSellEdit.
+type LineSellEdit struct {
+	// Amount New sell amount in the line's ORIGINAL currency, decimal
+	// string (never a JSON number — money cannot ride floats).
+	// Non-negative, at most minor-unit precision, below the
+	// numeric(14,2) ceiling; violations are 422, not rounding.
+	Amount string `json:"amount"`
+
+	// LineItemID Quote line item UUID (`app.quote_line_items.id`) of THIS
+	// version. Plain string per the contract's UUID convention —
+	// the handler validates the shape and the ownership.
+	LineItemID string `json:"line_item_id"`
 }
 
 // LoginRequest defines model for LoginRequest.
@@ -1192,6 +1241,16 @@ type ApproveQuoteParams struct {
 	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
 }
 
+// EditQuoteParams defines parameters for EditQuote.
+type EditQuoteParams struct {
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
 // RejectQuoteParams defines parameters for RejectQuote.
 type RejectQuoteParams struct {
 	// XOrganizationID Organization the request scopes to — required by the middleware, not
@@ -1249,6 +1308,9 @@ type PostAuthPasswordResetJSONRequestBody = PasswordResetRequest
 
 // PostAuthSessionJSONRequestBody defines body for PostAuthSession for application/json ContentType.
 type PostAuthSessionJSONRequestBody = SessionRequest
+
+// EditQuoteJSONRequestBody defines body for EditQuote for application/json ContentType.
+type EditQuoteJSONRequestBody = EditQuoteRequest
 
 // RejectQuoteJSONRequestBody defines body for RejectQuote for application/json ContentType.
 type RejectQuoteJSONRequestBody = RejectQuoteRequest
@@ -1356,6 +1418,9 @@ type ServerInterface interface {
 	// ApproveQuote Approve a quote version — releases the send job.
 	// (POST /quotes/{id}/approve)
 	ApproveQuote(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params ApproveQuoteParams)
+	// EditQuote Edit line sell amounts — supersedes the draft into a new version.
+	// (POST /quotes/{id}/edit)
+	EditQuote(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params EditQuoteParams)
 	// RejectQuote Reject a draft quote version — terminal refusal with a recorded reason.
 	// (POST /quotes/{id}/reject)
 	RejectQuote(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params RejectQuoteParams)
@@ -1639,6 +1704,56 @@ func (siw *ServerInterfaceWrapper) ApproveQuote(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ApproveQuote(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EditQuote operation middleware
+func (siw *ServerInterfaceWrapper) EditQuote(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params EditQuoteParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EditQuote(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2022,6 +2137,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me", wrapper.GetMe)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/organization", wrapper.GetMeOrganization)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/quotes/{id}/approve", wrapper.ApproveQuote)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/quotes/{id}/edit", wrapper.EditQuote)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/quotes/{id}/reject", wrapper.RejectQuote)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/session", wrapper.GetSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/session/organization", wrapper.SwitchOrganization)
@@ -2831,6 +2947,130 @@ func (response ApproveQuote500JSONResponse) VisitApproveQuoteResponse(w http.Res
 	return err
 }
 
+type EditQuoteRequestObject struct {
+	ID     openapi_types.UUID `json:"id"`
+	Params EditQuoteParams
+	Body   *EditQuoteJSONRequestBody
+}
+
+type EditQuoteResponseObject interface {
+	VisitEditQuoteResponse(w http.ResponseWriter) error
+}
+
+type EditQuote201JSONResponse EditQuoteResponse
+
+func (response EditQuote201JSONResponse) VisitEditQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditQuote400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response EditQuote400JSONResponse) VisitEditQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditQuote401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response EditQuote401JSONResponse) VisitEditQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditQuote403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response EditQuote403JSONResponse) VisitEditQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditQuote404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response EditQuote404JSONResponse) VisitEditQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditQuote409JSONResponse struct{ ConflictJSONResponse }
+
+func (response EditQuote409JSONResponse) VisitEditQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditQuote422JSONResponse struct {
+	UnprocessableEntityJSONResponse
+}
+
+func (response EditQuote422JSONResponse) VisitEditQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditQuote500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response EditQuote500JSONResponse) VisitEditQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RejectQuoteRequestObject struct {
 	ID     openapi_types.UUID `json:"id"`
 	Params RejectQuoteParams
@@ -3422,6 +3662,9 @@ type StrictServerInterface interface {
 	// ApproveQuote Approve a quote version — releases the send job.
 	// (POST /quotes/{id}/approve)
 	ApproveQuote(ctx context.Context, request ApproveQuoteRequestObject) (ApproveQuoteResponseObject, error)
+	// EditQuote Edit line sell amounts — supersedes the draft into a new version.
+	// (POST /quotes/{id}/edit)
+	EditQuote(ctx context.Context, request EditQuoteRequestObject) (EditQuoteResponseObject, error)
 	// RejectQuote Reject a draft quote version — terminal refusal with a recorded reason.
 	// (POST /quotes/{id}/reject)
 	RejectQuote(ctx context.Context, request RejectQuoteRequestObject) (RejectQuoteResponseObject, error)
@@ -3797,6 +4040,40 @@ func (sh *strictHandler) ApproveQuote(w http.ResponseWriter, r *http.Request, id
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ApproveQuoteResponseObject); ok {
 		if err := validResponse.VisitApproveQuoteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EditQuote operation middleware
+func (sh *strictHandler) EditQuote(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params EditQuoteParams) {
+	var request EditQuoteRequestObject
+
+	request.ID = id
+	request.Params = params
+
+	var body EditQuoteJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EditQuote(ctx, request.(EditQuoteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EditQuote")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EditQuoteResponseObject); ok {
+		if err := validResponse.VisitEditQuoteResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

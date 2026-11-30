@@ -372,6 +372,25 @@ func allocQuoteSeq(ctx context.Context, tx pgx.Tx, org uuid.UUID) (int, error) {
 	return seq, err
 }
 
+// NextQuoteNumber renders '{SLUG}-{year}-{seq:04d}' for a new quote
+// version: every version carries its own number (UNIQUE on
+// (organization_id, quote_number) — rule 9's recalculation, the S3b
+// commit and the issue-#122 edit all renumber identically. One shared
+// formatter so the shape can never drift between the paths that mint it.
+// Must run inside the tenant tx: the counter's row lock serializes
+// allocation and orgSlug resolves through the scoped RLS context.
+func NextQuoteNumber(ctx context.Context, tx pgx.Tx, org uuid.UUID, year int) (string, error) {
+	seq, err := allocQuoteSeq(ctx, tx, org)
+	if err != nil {
+		return "", fmt.Errorf("jobs: quote number: org_quote_counters: %w", err)
+	}
+	slug, err := orgSlug(ctx, tx)
+	if err != nil {
+		return "", fmt.Errorf("jobs: quote number: org slug: %w", err)
+	}
+	return fmt.Sprintf("%s-%d-%04d", strings.ToUpper(slug), year, seq), nil
+}
+
 // nextQuoteVersion is max(existing versions for the RFQ) + 1 — rule 9:
 // recalculation creates a new version, never an overwrite.
 func nextQuoteVersion(ctx context.Context, tx pgx.Tx, rfqID uuid.UUID) (int, error) {
