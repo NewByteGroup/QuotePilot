@@ -14,7 +14,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { formatPriceLabel } from '@/lib/format'
 
-import { isSameDecimalAmount, parseDecimalInput } from './decimal-input'
+import { parseDecimalInput } from './decimal-input'
 
 type EditableLine = {
   lineItemId: string
@@ -67,6 +67,11 @@ function buildInitialDrafts(lines: EditableLine[]): Record<string, string> {
   return Object.fromEntries(lines.map((line) => [line.lineItemId, line.initialAmount]))
 }
 
+function hasLineAmountChanged(parsedMinorUnits: bigint, initialAmount: string): boolean {
+  const initialParsed = parseDecimalInput(initialAmount)
+  return !initialParsed.ok || parsedMinorUnits !== initialParsed.minorUnits
+}
+
 function validateLineDrafts(
   lines: EditableLine[],
   drafts: Record<string, string>,
@@ -79,7 +84,7 @@ function validateLineDrafts(
     if (!parsed.ok) {
       return { valid: false, formError: 'Corrija os valores inválidos antes de salvar.' }
     }
-    if (!isSameDecimalAmount(raw, line.initialAmount)) {
+    if (hasLineAmountChanged(parsed.minorUnits, line.initialAmount)) {
       edits.push({ line_item_id: line.lineItemId, amount: parsed.canonical })
     }
   }
@@ -88,6 +93,14 @@ function validateLineDrafts(
     return { valid: false, formError: 'Altere ao menos um valor antes de salvar.' }
   }
   return { valid: true, edits }
+}
+
+function buildEditRequestBody(
+  edits: CoreSchemas['LineSellEdit'][],
+  note: string,
+): CoreSchemas['EditQuoteRequest'] {
+  const trimmedNote = note.trim()
+  return trimmedNote ? { edits, note: trimmedNote } : { edits }
 }
 
 function mapQuoteEditError(error: unknown): string {
@@ -164,6 +177,7 @@ type EditQuoteDialogProps = {
   onNoteChange: (value: string) => void
   formError: string | null
   submitError: string | null
+  eligible: boolean
   isPending: boolean
   onSubmit: (event: FormEvent) => void
 }
@@ -179,6 +193,7 @@ function EditQuoteDialog({
   onNoteChange,
   formError,
   submitError,
+  eligible,
   isPending,
   onSubmit,
 }: EditQuoteDialogProps) {
@@ -247,7 +262,7 @@ function EditQuoteDialog({
             >
               Cancelar
             </Button>
-            <Button type="submit" disabled={isPending}>
+            <Button type="submit" disabled={isPending || !eligible}>
               {isPending ? 'Salvando…' : 'Salvar nova versão'}
             </Button>
           </DialogFooter>
@@ -317,14 +332,12 @@ export function QuoteEditAction({ rfqId, approval, sections }: QuoteEditActionPr
       return
     }
 
-    const trimmedNote = note.trim()
-    const body: CoreSchemas['EditQuoteRequest'] = trimmedNote
-      ? { edits: validation.edits, note: trimmedNote }
-      : { edits: validation.edits }
-
     inFlightRef.current = true
     editQuote.mutate(
-      { quoteVersionId: approval.quoteVersionId, body },
+      {
+        quoteVersionId: approval.quoteVersionId,
+        body: buildEditRequestBody(validation.edits, note),
+      },
       {
         onSettled: () => {
           inFlightRef.current = false
@@ -357,6 +370,7 @@ export function QuoteEditAction({ rfqId, approval, sections }: QuoteEditActionPr
         onNoteChange={setNote}
         formError={formError}
         submitError={submitError}
+        eligible={eligible}
         isPending={editQuote.isPending}
         onSubmit={handleSubmit}
       />

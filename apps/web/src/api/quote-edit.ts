@@ -38,6 +38,31 @@ export type EditQuoteInput = {
   body: CoreSchemas['EditQuoteRequest']
 }
 
+async function postQuoteEdit(
+  organizationId: string | undefined,
+  { quoteVersionId, body }: EditQuoteInput,
+): Promise<CoreSchemas['EditQuoteResponse']> {
+  if (!organizationId) {
+    throw new QuoteEditError('Organização ativa não encontrada.', 400, 'missing_organization')
+  }
+  const { data, error, response } = await coreClient.POST('/quotes/{id}/edit', {
+    params: {
+      header: { 'X-Organization-Id': organizationId },
+      path: { id: quoteVersionId },
+    },
+    body,
+  })
+  if (error || !data) {
+    throw new QuoteEditError(
+      error?.message ?? `HTTP ${response.status}`,
+      response.status,
+      error?.error,
+      error?.message,
+    )
+  }
+  return data
+}
+
 /**
  * Mutation for audited manual sell-amount edits on a DRAFT quote version.
  * Creates a new DRAFT version on 201 and invalidates detail + inbox caches.
@@ -47,27 +72,7 @@ export function useEditQuote(rfqId: string) {
   const organizationId = useSession().data?.organization.id
 
   return useMutation({
-    mutationFn: async ({ quoteVersionId, body }: EditQuoteInput) => {
-      if (!organizationId) {
-        throw new QuoteEditError('Organização ativa não encontrada.', 400, 'missing_organization')
-      }
-      const { data, error, response } = await coreClient.POST('/quotes/{id}/edit', {
-        params: {
-          header: { 'X-Organization-Id': organizationId },
-          path: { id: quoteVersionId },
-        },
-        body,
-      })
-      if (error || !data) {
-        throw new QuoteEditError(
-          error?.message ?? `HTTP ${response.status}`,
-          response.status,
-          error?.error,
-          error?.message,
-        )
-      }
-      return data
-    },
+    mutationFn: (input: EditQuoteInput) => postQuoteEdit(organizationId, input),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['quote-detail', organizationId, rfqId] }),

@@ -150,6 +150,9 @@ describe('QuoteEditAction', () => {
     ['superseded', { readiness: { ready: false, reason: 'superseded' as const } }],
     ['not_found', { readiness: { ready: false, reason: 'not_found' as const } }],
     ['sent sendState', { sendState: 'sent' as const }],
+    ['queued sendState', { sendState: 'queued' as const }],
+    ['failed sendState', { sendState: 'failed' as const }],
+    ['unknown sendState', { sendState: 'unknown' as const }],
     ['null quoteVersionId', { quoteVersionId: null }],
   ])('disables Editar valores when %s', async (_caseName, approvalPatch) => {
     const { quote, detail } = editableQuoteFixture({ approval: approvalPatch })
@@ -354,8 +357,15 @@ describe('QuoteEditAction', () => {
     expect(banner).not.toHaveTextContent(/aprovada e enviada/i)
   })
 
-  it('handles 409 quote_superseded by refetching without auto-resubmitting', async () => {
+  it('handles 409 quote_superseded by refetching, disabling submit when superseded, and not auto-resubmitting', async () => {
     const { quote, detail } = editableQuoteFixture()
+    const supersededDetail: CoreSchemas['QuoteDetail'] = {
+      ...detail,
+      approval: {
+        ...detail.approval,
+        readiness: { ready: false, reason: 'superseded' },
+      },
+    }
     let detailFetchCount = 0
     let editPostCount = 0
 
@@ -366,7 +376,7 @@ describe('QuoteEditAction', () => {
       ),
       http.get(`*/v1/quotes/${quote.id}`, () => {
         detailFetchCount += 1
-        return HttpResponse.json(detail)
+        return HttpResponse.json(detailFetchCount >= 2 ? supersededDetail : detail)
       }),
       http.post('*/quotes/:id/edit', () => {
         editPostCount += 1
@@ -391,6 +401,9 @@ describe('QuoteEditAction', () => {
     expect(alert).toHaveTextContent(/substituída|desatualizada/i)
     expect(editPostCount).toBe(1)
     await waitFor(() => expect(detailFetchCount).toBeGreaterThanOrEqual(2))
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: /salvar/i })).toBeDisabled(),
+    )
   })
 
   it.each([
