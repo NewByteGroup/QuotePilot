@@ -235,13 +235,20 @@ func (w *QuoteSendWorker) refuseMargin(ctx context.Context, tx pgx.Tx, args Send
 // final double-send guard) and quote.sent audits the delivery.
 //
 // Lock order is an invariant, not a detail: this tx took the quote row
-// lock BEFORE this rfq_requests update (quote → RFQ). The only inverse
-// acquisitions — paths holding an rfq_requests lock while reaching for
-// app.quotes — are safe by construction: the reprocess gate's probe
-// (draftRenderState) is FOR UPDATE NOWAIT, and commitQuote's draft-
+// lock BEFORE this rfq_requests update (quote → RFQ) — the one
+// remaining acquisition in that direction. Every other path that
+// touches both tables locks rfq_requests first and reaches for
+// app.quotes second, and each is safe against this tx by construction:
+// the reprocess gate's probe (draftRenderState) is FOR UPDATE NOWAIT —
+// it never waits, so it never closes a cycle; commitQuote's draft-
 // supersede UPDATE only locks rows still matching status='DRAFT' at
-// eval, a domain no send can hold — this tx's quote is always APPROVED,
-// and the claim tx never touches rfq_requests at all.
+// eval, a domain no send can hold — this tx's quote is always APPROVED;
+// and the reject endpoint (lockRejectRfq → lockQuote) can only contend
+// for a send's quote when an analyst rejects an already-approved
+// version mid-send — a refusal-path race measured against the
+// milliseconds of this record tx, which the deadlock detector resolves
+// without corrupting either outcome (River retries the send; the
+// refusal is re-asked). The claim tx never touches rfq_requests at all.
 func (w *QuoteSendWorker) recordSent(ctx context.Context, tx pgx.Tx, args SendArgs, q sendQuote, messageID string) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE app.quotes

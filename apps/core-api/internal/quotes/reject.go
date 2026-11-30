@@ -90,8 +90,9 @@ type rejectOutcome struct {
 	rejectedBy uuid.UUID
 }
 
-// reject runs the whole Rejection contract inside one InTenantTx: lock →
-// refuse → stamp → audit. Nothing enqueues — rejection never sends.
+// reject runs the whole Rejection contract inside one InTenantTx:
+// probe → lock RFQ → lock quote → refuse → stamp → audit. Nothing
+// enqueues — rejection never sends.
 func (e *Endpoints) reject(
 	ctx context.Context,
 	orgID, userID, quoteID uuid.UUID,
@@ -99,11 +100,31 @@ func (e *Endpoints) reject(
 ) (rejectOutcome, error) {
 	var out rejectOutcome
 	err := e.runner.InTenantTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
+		// Lock order is RFQ → quote, never the inverse: rfqprice already
+		// holds the RFQ row when its supersede reaches for the DRAFT
+		// versions, so a reject that grabbed the quote first and the RFQ
+		// second deadlocked it (40P01). The probe is lock-free — rfq_id
+		// is immutable — and only picks WHICH rfq_requests row to lock;
+		// every decision still reads the locked quote row.
+		rfqID, found, err := quoteRfqID(ctx, tx, quoteID)
+		if err != nil {
+			return fmt.Errorf("quotes: reject: probe %s: %w", quoteID, err)
+		}
+		if !found {
+			out = rejectOutcome{kind: kindRejectNotFound}
+			return nil
+		}
+		if err := lockRejectRfq(ctx, tx, rfqID); err != nil {
+			return fmt.Errorf("quotes: reject: lock rfq %s: %w", rfqID, err)
+		}
 		q, found, err := lockQuote(ctx, tx, quoteID)
 		if err != nil {
 			return fmt.Errorf("quotes: reject: lock %s: %w", quoteID, err)
 		}
 		if !found {
+			// Unreachable in practice — the probe just read the row and
+			// quotes are never deleted — but the uniform not-found costs
+			// nothing and keeps the contract independent of the probe.
 			out = rejectOutcome{kind: kindRejectNotFound}
 			return nil
 		}
@@ -137,6 +158,44 @@ func (e *Endpoints) reject(
 	return out, err
 }
 
+// quoteRfqID is the lock-free ordering probe: the version's parent RFQ,
+// read without FOR UPDATE so the tx can lock the RFQ row BEFORE the
+// quote row. rfq_id is immutable — NOT NULL, FK-backed and never
+// re-parented (recalculation mints a new version row instead, rule 9;
+// no UPDATE in the codebase writes it) — so the unlocked value is
+// exactly what the locked re-read carries. Nothing user-visible is
+// decided here: the probe only picks which rfq_requests row to lock,
+// and RLS scopes it exactly like lockQuote, so an unknown or
+// cross-tenant id is the same found=false the locked read would give.
+func quoteRfqID(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) (uuid.UUID, bool, error) {
+	var rfqID uuid.UUID
+	err := tx.QueryRow(ctx,
+		`SELECT rfq_id FROM app.quotes WHERE id = $1`, quoteID).Scan(&rfqID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, false, nil
+	}
+	return rfqID, err == nil, err
+}
+
+// lockRejectRfq takes FOR UPDATE on the parent RFQ ahead of lockQuote —
+// the acquisition that puts this tx on the RFQ → quote side of the
+// lock-order invariant recordSent documents. rfqprice's lockPriceRfq →
+// commitQuote sequence locks in the same order, so a reject and a
+// concurrent reprice now serialize on the RFQ row itself: whoever
+// arrives second waits at the same first lock instead of each holding
+// what the other reaches for. The row always exists (the quote's FK),
+// so a miss is unreachable drift — harmless either way, since no row
+// locked is no ordering owed.
+func lockRejectRfq(ctx context.Context, tx pgx.Tx, rfqID uuid.UUID) error {
+	var id uuid.UUID
+	err := tx.QueryRow(ctx,
+		`SELECT id FROM app.rfq_requests WHERE id = $1 FOR UPDATE`, rfqID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
 // rejectStamp is the commit sequence: status + the rejection trio, the
 // parent RFQ parked for repricing, then the quote.rejected audit row —
 // all in this tx. The park is the same NEEDS_REVIEW shape rfqprice
@@ -144,8 +203,10 @@ func (e *Endpoints) reject(
 // re-quote, so the review queue picks the RFQ up and the reprocess gate
 // admits it — DecideResume finds no DRAFT (REJECTED is invisible to its
 // probe) and resumes at rfq_price, minting the replacement version.
-// Quote→RFQ is the documented lock order (the inverse direction only
-// ever probes NOWAIT), so the UPDATE can never deadlock a live render.
+// The park UPDATE inherits the row lock lockRejectRfq already took
+// before the quote lock — the RFQ → quote order rfqprice uses — so the
+// write never reaches across the invariant (quote → RFQ lives only in
+// quote_send's record tx, whose versions are never unapproved DRAFTs).
 func rejectStamp(
 	ctx context.Context,
 	tx pgx.Tx,
