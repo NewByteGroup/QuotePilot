@@ -89,6 +89,13 @@ func (f *fakeAIEngine) RenderQuote(_ context.Context, req aiengine.RenderRequest
 	return f.render, nil
 }
 
+// RunConnector satisfies aiengine.Client: the connector.run tests bind
+// their own named fake (fakeConnectorRunner), so the pipeline fake only
+// needs the method to keep implementing the interface.
+func (f *fakeAIEngine) RunConnector(context.Context, string) (*aiengine.ConnectorOutput, error) {
+	return nil, errors.New("fakeAIEngine: connector output is not fixture-backed here")
+}
+
 // newExtractRig builds the worker on the real tenant runner plus an
 // insert-only river client (same pattern as newIngestRig).
 func newExtractRig(t *testing.T, db *tenantdb.DB, engine aiengine.Client, store *platform.FakeStorage) *jobs.RfqExtractWorker {

@@ -33,6 +33,12 @@ type Client interface {
 	// RenderQuote renders one quote version (S4 rfq_render); the adapter
 	// validates the response before returning it (rule 6).
 	RenderQuote(ctx context.Context, req RenderRequest) (*RenderResult, error)
+	// RunConnector fetches and parses one public-source connector
+	// (RFC-003 §3, POST /connectors/{slug}/run). The slug is the only
+	// argument — no tenant context ever crosses (rule 2). The output is
+	// untrusted: connector.run verifies the content hash and the S_conf
+	// hard checks before anything is stored (rule 6).
+	RunConnector(ctx context.Context, slug string) (*ConnectorOutput, error)
 }
 
 // AttachmentMeta is the filename/content_type pair classify receives.
@@ -186,15 +192,50 @@ type RenderResult struct {
 	EmailHTML string
 }
 
+// ConnectorOutput is the decoded body of POST /connectors/{slug}/run
+// (RFC-003 §3; authoritative shape:
+// packages/contracts/schemas/connector_output.schema.json). RawContent
+// travels base64; Rates stays verbatim JSON so the worker wraps it into
+// extracted_rates_json without re-typing per-kind rows — validation is
+// the worker's hard-check pass, not the decode (rule 6).
+type ConnectorOutput struct {
+	ConnectorSlug     string               `json:"connector_slug"`
+	ParserVersion     string               `json:"parser_version"`
+	SourceURL         string               `json:"source_url"`
+	FetchedAt         string               `json:"fetched_at"`
+	SourceContentHash string               `json:"source_content_hash"`
+	RawContent        string               `json:"raw_content"`
+	SchemaVersion     string               `json:"schema_version"`
+	Kind              string               `json:"kind"`
+	Rates             json.RawMessage      `json:"rates"`
+	Diagnostics       ConnectorDiagnostics `json:"diagnostics"`
+}
+
+// ConnectorDiagnostics is the connector's self-report of what it saw —
+// rows found, column headers and the structure signature the soft S_conf
+// checks compare across snapshots (RFC-003 §4). Informational only; the
+// hard checks never trust it.
+type ConnectorDiagnostics struct {
+	RowsFound          int      `json:"rows_found"`
+	ColumnsSeen        []string `json:"columns_seen"`
+	StructureSignature string   `json:"structure_signature"`
+	Notes              []string `json:"notes"`
+}
+
 // EngineError reports a failed ai-engine call: an HTTP status (when the
 // engine answered), a transport failure (StatusCode 0) or a
 // contract-violating response body (Contract=true). The classification
 // rule mirrors spec section 3: transient retries, violations at most once.
 type EngineError struct {
-	Op         string // operation: "classify" | "extract" | "parse_attachment"
+	Op         string // operation: "classify" | "extract" | "parse_attachment" | "connector_run" | ...
 	StatusCode int    // HTTP status when the engine answered; 0 otherwise
 	Detail     string
 	Contract   bool // the response violated the contract (never transient)
+	// Unconfigured marks the fail-soft binding's refusal (AI_ENGINE_URL
+	// unset). It is a deploy gap — the caller retries it like a missing
+	// route, never treats it as output drift (issue #102: connector.run
+	// must not degrade a connector on it).
+	Unconfigured bool
 }
 
 // Error implements error.
@@ -240,6 +281,15 @@ func IsContractViolation(err error) bool {
 	return errors.As(err, &e) && e.Contract
 }
 
+// IsUnconfigured unwraps err and reports the fail-soft binding's refusal
+// (AI_ENGINE_URL unset). The distinction matters where a contract
+// violation would mark a caller's resource broken: an unconfigured engine
+// is a deploy gap to retry, never evidence the other side emitted drift.
+func IsUnconfigured(err error) bool {
+	var e *EngineError
+	return errors.As(err, &e) && e.Unconfigured
+}
+
 // UnconfiguredClient is the fail-soft binding used when AI_ENGINE_URL is
 // not set (mirrors resend.UnconfiguredReceiver): calls fail loudly as
 // contract violations so a missing env never looks transient — nothing
@@ -248,25 +298,30 @@ type UnconfiguredClient struct{}
 
 // Classify fails loudly: the engine is not configured.
 func (UnconfiguredClient) Classify(context.Context, ClassifyRequest) (*ClassifyResult, error) {
-	return nil, &EngineError{Op: "classify", Contract: true, Detail: "AI_ENGINE_URL is not configured"}
+	return nil, &EngineError{Op: "classify", Contract: true, Unconfigured: true, Detail: "AI_ENGINE_URL is not configured"}
 }
 
 // Extract fails loudly: the engine is not configured.
 func (UnconfiguredClient) Extract(context.Context, ExtractRequest) (json.RawMessage, error) {
-	return nil, &EngineError{Op: "extract", Contract: true, Detail: "AI_ENGINE_URL is not configured"}
+	return nil, &EngineError{Op: "extract", Contract: true, Unconfigured: true, Detail: "AI_ENGINE_URL is not configured"}
 }
 
 // ParseAttachment fails loudly: the engine is not configured.
 func (UnconfiguredClient) ParseAttachment(context.Context, ParseAttachmentRequest) (string, error) {
-	return "", &EngineError{Op: "parse_attachment", Contract: true, Detail: "AI_ENGINE_URL is not configured"}
+	return "", &EngineError{Op: "parse_attachment", Contract: true, Unconfigured: true, Detail: "AI_ENGINE_URL is not configured"}
 }
 
 // SearchCarrierOffer fails loudly: the engine is not configured.
 func (UnconfiguredClient) SearchCarrierOffer(context.Context, CarrierOfferSearchRequest) (*CarrierOfferSearchResult, error) {
-	return nil, &EngineError{Op: "carrier_offer_search", Contract: true, Detail: "AI_ENGINE_URL is not configured"}
+	return nil, &EngineError{Op: "carrier_offer_search", Contract: true, Unconfigured: true, Detail: "AI_ENGINE_URL is not configured"}
 }
 
 // RenderQuote fails loudly: the engine is not configured.
 func (UnconfiguredClient) RenderQuote(context.Context, RenderRequest) (*RenderResult, error) {
-	return nil, &EngineError{Op: "render_quote", Contract: true, Detail: "AI_ENGINE_URL is not configured"}
+	return nil, &EngineError{Op: "render_quote", Contract: true, Unconfigured: true, Detail: "AI_ENGINE_URL is not configured"}
+}
+
+// RunConnector fails loudly: the engine is not configured.
+func (UnconfiguredClient) RunConnector(context.Context, string) (*ConnectorOutput, error) {
+	return nil, &EngineError{Op: "connector_run", Contract: true, Unconfigured: true, Detail: "AI_ENGINE_URL is not configured"}
 }

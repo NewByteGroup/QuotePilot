@@ -171,10 +171,28 @@ func decodeSnapshotBands(snapshotID uuid.UUID, raw []byte) ([]pricing.FeeBand, e
 }
 
 // toFeeBand maps one contract row onto the engine's FeeBand, attaching
-// the snapshot pin and enforcing the row domains the contract fixes:
-// normalized LOCODE/currency shapes, ordered non-negative CIF range,
-// non-negative optional bounds, positive period, non-negative amount.
+// the snapshot pin and enforcing the row domains the contract fixes via
+// parseRateRow: normalized LOCODE/currency shapes, ordered non-negative
+// CIF range, non-negative optional bounds, positive period, non-negative
+// amount.
 func toFeeBand(snapshotID uuid.UUID, r snapshotRate) (pricing.FeeBand, error) {
+	b, err := parseRateRow(r)
+	if err != nil {
+		return pricing.FeeBand{}, err
+	}
+	b.SnapshotID = snapshotID
+	if b.SnapshotID == uuid.Nil {
+		return pricing.FeeBand{}, errors.New("snapshot id required")
+	}
+	return b, nil
+}
+
+// parseRateRow decodes one contract row's fields into a FeeBand minus the
+// snapshot pin — the shared validator connector.run's output gate runs
+// (issue #102: a rate row must satisfy exactly these domains BEFORE the
+// snapshot exists to pin, so ingest and read can never drift apart). The
+// pin check itself stays in toFeeBand, the only caller that has one.
+func parseRateRow(r snapshotRate) (pricing.FeeBand, error) {
 	loc := strings.ToUpper(strings.TrimSpace(r.Location))
 	if !locodePattern.MatchString(loc) {
 		return pricing.FeeBand{}, fmt.Errorf("location %q: expected Locode [A-Z]{2}[A-Z0-9]{3}", r.Location)
@@ -204,7 +222,6 @@ func toFeeBand(snapshotID uuid.UUID, r snapshotRate) (pricing.FeeBand, error) {
 		return pricing.FeeBand{}, err
 	}
 	b := pricing.FeeBand{
-		SnapshotID:  snapshotID,
 		Location:    loc,
 		CIFMin:      min,
 		CIFMax:      max,
@@ -214,7 +231,7 @@ func toFeeBand(snapshotID uuid.UUID, r snapshotRate) (pricing.FeeBand, error) {
 		Amount:      amount,
 		Currency:    cur,
 	}
-	if err := validateBandRow(b); err != nil {
+	if err := checkBandNumbers(b); err != nil {
 		return pricing.FeeBand{}, err
 	}
 	return b, nil
@@ -246,11 +263,13 @@ func bandBound(field string, raw *string) (*decimal.Decimal, error) {
 	return &v, nil
 }
 
-// validateBandRow mirrors FeeBand.validate's domains at the contract
-// boundary — the engine re-checks the same rules on untrusted input, so
-// the two checks never drift apart (the decoder's copy exists because
-// pricing keeps its validator unexported).
-func validateBandRow(b pricing.FeeBand) error {
+// checkBandNumbers mirrors FeeBand.validate's numeric domains at the
+// contract boundary — the engine re-checks the same rules on untrusted
+// input, so the two checks never drift apart (the decoder's copy exists
+// because pricing keeps its validator unexported). The snapshot-pin rule
+// is deliberately absent: connector.run validates rows that have no
+// snapshot id yet (issue #102).
+func checkBandNumbers(b pricing.FeeBand) error {
 	switch {
 	case b.Amount.IsNegative() || b.CIFMin.IsNegative() || b.CIFMax.IsNegative():
 		return fmt.Errorf("negative band field: cif [%s,%s] amount %s", b.CIFMin, b.CIFMax, b.Amount)
@@ -262,8 +281,6 @@ func validateBandRow(b pricing.FeeBand) error {
 		return fmt.Errorf("negative weight min %s", *b.WeightMinKg)
 	case b.VolumeMinM3 != nil && b.VolumeMinM3.IsNegative():
 		return fmt.Errorf("negative volume min %s", *b.VolumeMinM3)
-	case b.SnapshotID == uuid.Nil:
-		return errors.New("snapshot id required")
 	}
 	return nil
 }

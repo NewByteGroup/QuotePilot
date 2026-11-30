@@ -19,7 +19,9 @@ import (
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/jobs"
 )
 
-// pipelineArgs is the full envelope set from spec section 3.
+// pipelineArgs is the full envelope set from spec section 3 plus the
+// platform pair issue #102 added — connector args ride the same IDs-only
+// rule even though they carry no tenant context at all.
 func pipelineArgs() []river.JobArgs {
 	return []river.JobArgs{
 		jobs.IngestArgs{},
@@ -28,6 +30,8 @@ func pipelineArgs() []river.JobArgs {
 		jobs.PriceArgs{},
 		jobs.RenderArgs{},
 		jobs.SendArgs{},
+		jobs.ConnectorRunArgs{},
+		jobs.ConnectorScheduleArgs{},
 	}
 }
 
@@ -39,17 +43,20 @@ var allowedJSONKeys = map[string]bool{
 	"inbound_message_id": true,
 	"rfq_id":             true,
 	"quote_id":           true,
+	"connector_id":       true,
 }
 
 // TestJobArgsKinds pins the spec section 3 kind strings.
 func TestJobArgsKinds(t *testing.T) {
 	want := map[river.JobArgs]string{
-		jobs.IngestArgs{}:  "rfq_ingest",
-		jobs.ExtractArgs{}: "rfq_extract",
-		jobs.RateArgs{}:    "rfq_fetch_rates",
-		jobs.PriceArgs{}:   "rfq_price",
-		jobs.RenderArgs{}:  "rfq_render",
-		jobs.SendArgs{}:    "quote_send",
+		jobs.IngestArgs{}:            "rfq_ingest",
+		jobs.ExtractArgs{}:           "rfq_extract",
+		jobs.RateArgs{}:              "rfq_fetch_rates",
+		jobs.PriceArgs{}:             "rfq_price",
+		jobs.RenderArgs{}:            "rfq_render",
+		jobs.SendArgs{}:              "quote_send",
+		jobs.ConnectorRunArgs{}:      "connector.run",
+		jobs.ConnectorScheduleArgs{}: "connector.schedule",
 	}
 	for args, kind := range want {
 		assert.Equal(t, kind, args.Kind())
@@ -85,12 +92,14 @@ func TestJobArgsNoForbiddenFields(t *testing.T) {
 // extra tag narrows it. Both corrupt replay dedupe.
 func TestJobArgsUniqueTags(t *testing.T) {
 	want := map[reflect.Type][]string{
-		reflect.TypeOf(jobs.IngestArgs{}):  {"InboundMessageID"},
-		reflect.TypeOf(jobs.ExtractArgs{}): {"RfqID"},
-		reflect.TypeOf(jobs.RateArgs{}):    {"RfqID"},
-		reflect.TypeOf(jobs.PriceArgs{}):   {"RfqID"},
-		reflect.TypeOf(jobs.RenderArgs{}):  {"QuoteID"},
-		reflect.TypeOf(jobs.SendArgs{}):    {"QuoteID"},
+		reflect.TypeOf(jobs.IngestArgs{}):            {"InboundMessageID"},
+		reflect.TypeOf(jobs.ExtractArgs{}):           {"RfqID"},
+		reflect.TypeOf(jobs.RateArgs{}):              {"RfqID"},
+		reflect.TypeOf(jobs.PriceArgs{}):             {"RfqID"},
+		reflect.TypeOf(jobs.RenderArgs{}):            {"QuoteID"},
+		reflect.TypeOf(jobs.SendArgs{}):              {"QuoteID"},
+		reflect.TypeOf(jobs.ConnectorRunArgs{}):      {"ConnectorID"},
+		reflect.TypeOf(jobs.ConnectorScheduleArgs{}): nil,
 	}
 	for _, args := range pipelineArgs() {
 		rt := reflect.TypeOf(args)

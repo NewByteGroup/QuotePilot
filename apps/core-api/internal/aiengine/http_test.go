@@ -26,6 +26,7 @@ import (
 type fakeEngineServer struct {
 	*httptest.Server
 	lastPath       string
+	lastEscaped    string
 	lastServiceKey string
 	lastAuthz      string
 	lastBody       map[string]any
@@ -39,6 +40,7 @@ func newFakeEngine(t *testing.T, status int, resp any) *fakeEngineServer {
 	f := &fakeEngineServer{status: status, resp: resp}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.lastPath = r.URL.Path
+		f.lastEscaped = r.URL.EscapedPath()
 		f.lastServiceKey = r.Header.Get("X-Internal-Service-Key")
 		f.lastAuthz = r.Header.Get("Authorization")
 		f.lastBody = map[string]any{}
@@ -373,4 +375,62 @@ func TestHTTPRenderQuoteErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, aiengine.IsContractViolation(err),
 		"the unconfigured binding fails loudly, never transient")
+}
+
+// TestHTTPRunConnector: the RFC-003 §3 wire — POST to
+// /connectors/{slug}/run with the force flag body and the output decoded
+// raw for the worker's hard-check gate (issue #102). No tenant context
+// crosses: the slug in the path is the whole request identity.
+func TestHTTPRunConnector(t *testing.T) {
+	srv := newFakeEngine(t, 200, nil)
+	srv.rawResp = `{
+		"connector_slug":"santos_terminal","parser_version":"1.2.0",
+		"source_url":"https://example.com/rates","fetched_at":"2026-06-01T12:00:00Z",
+		"source_content_hash":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+		"raw_content":"dGVzdA==","schema_version":"1","kind":"terminal_storage_bands",
+		"rates":[{"location":"BRSSZ","cif_min":"0","cif_max":"1000","period_days":7,"amount":"150","currency":"USD"}],
+		"diagnostics":{"rows_found":1,"columns_seen":["loc","rate"],"structure_signature":"t-1","notes":[]}
+	}`
+	c := newClient(srv)
+	out, err := c.RunConnector(context.Background(), "santos_terminal")
+	require.NoError(t, err)
+	assert.Equal(t, "/connectors/santos_terminal/run", srv.lastPath)
+	assert.Equal(t, "test-token", srv.lastServiceKey)
+	assert.Equal(t, false, srv.lastBody["force"], "scheduled cadence sends force=false")
+	assert.Equal(t, "santos_terminal", out.ConnectorSlug)
+	assert.Equal(t, "1", out.SchemaVersion, "the string discriminator, not a number")
+	assert.JSONEq(t, `[{"location":"BRSSZ","cif_min":"0","cif_max":"1000","period_days":7,"amount":"150","currency":"USD"}]`,
+		string(out.Rates), "rates stays verbatim for the worker's envelope")
+	assert.Equal(t, 1, out.Diagnostics.RowsFound)
+}
+
+// TestHTTPRunConnectorEscapesSlug: a slug with a path separator must not
+// break the route — it travels percent-encoded.
+func TestHTTPRunConnectorEscapesSlug(t *testing.T) {
+	srv := newFakeEngine(t, 200, map[string]any{})
+	c := newClient(srv)
+	_, _ = c.RunConnector(context.Background(), "a/b")
+	assert.Equal(t, "/connectors/a%2Fb/run", srv.lastEscaped,
+		"the slug travels percent-encoded inside the path")
+}
+
+// TestHTTPRunConnectorErrors: the shared taxonomy applies — a 404 (the
+// engine route not deployed yet) is an EngineError the worker retries,
+// and the unconfigured binding refuses loudly with its marker set.
+func TestHTTPRunConnectorErrors(t *testing.T) {
+	srv := newFakeEngine(t, 404, map[string]any{"error": "unknown connector"})
+	c := newClient(srv)
+	_, err := c.RunConnector(context.Background(), "ghost")
+	require.Error(t, err)
+	var ee *aiengine.EngineError
+	require.ErrorAs(t, err, &ee)
+	assert.Equal(t, 404, ee.StatusCode)
+	assert.False(t, aiengine.IsTransient(err), "4xx is not transient — the worker still retries it")
+
+	_, err = aiengine.UnconfiguredClient{}.RunConnector(context.Background(), "x")
+	require.Error(t, err)
+	assert.True(t, aiengine.IsContractViolation(err),
+		"the unconfigured binding fails loudly, never transient")
+	assert.True(t, aiengine.IsUnconfigured(err),
+		"the marker lets connector.run tell a deploy gap from drift")
 }
