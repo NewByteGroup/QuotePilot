@@ -12,7 +12,7 @@ export function formatPercent(value: string, fractionDigits = 1): string {
 }
 
 export function formatPriceLabel(label: string): string {
-  return label.replace(/\s+\(demo\)$/i, '')
+  return label.replace(/\s+(?:\(demo\)|demo)\s*$/i, '')
 }
 
 export function formatTime(iso: string): string {

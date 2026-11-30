@@ -126,7 +126,6 @@ export function PricePanel({ pricing, status }: PricePanelProps) {
   const [showOriginal, setShowOriginal] = useState(false)
   const display = pricing?.usdDisplay
   const hasInferred = pricing?.sections.some((section) => section.items.some((i) => i.inferred))
-  const pendingHint = 'Disponível quando o core-api expuser a ação no contrato.'
   return (
     <Card className="gap-0 rounded-lg py-0 shadow-none">
       <CardHeader className="flex flex-row items-center justify-between border-b px-4 py-4">
@@ -178,18 +177,19 @@ export function PricePanel({ pricing, status }: PricePanelProps) {
 
           <div className="space-y-3 border-t p-4">
             <div className="flex flex-wrap justify-end gap-2">
-              <Button variant="ghost" disabled title={pendingHint}>
+              <Button variant="ghost" disabled>
                 Reprovar
               </Button>
-              <Button variant="outline" disabled title={pendingHint}>
+              <Button variant="outline" disabled>
                 Editar valores
               </Button>
-              <Button disabled title={pendingHint}>
-                {status === 'sent' ? 'Enviado' : 'Aprovar e enviar (1-clique)'}
-              </Button>
+              <Button disabled>{status === 'sent' ? 'Enviado' : 'Aprovar e enviar'}</Button>
             </div>
             <p className="text-muted-foreground text-xs">
-              O envio usa a identidade da empresa e responde na thread original do cliente (Resend).
+              Reprovar e editar valores ainda não estão disponíveis.{' '}
+              {status === 'sent'
+                ? 'Cotação enviada ao cliente.'
+                : 'A aprovação e o envio pela interface estão indisponíveis.'}
             </p>
           </div>
         </>

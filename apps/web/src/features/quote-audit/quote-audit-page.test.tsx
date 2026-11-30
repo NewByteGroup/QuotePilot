@@ -21,6 +21,10 @@ describe('QuoteAuditPage', () => {
     expect(within(extraction).getByText('8479.89.99')).toBeInTheDocument()
 
     expect(screen.getByText('Equivalente em USD indisponível.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Aprovar e enviar' })).toBeDisabled()
+    expect(
+      screen.getByText(/Reprovar e editar valores ainda não estão disponíveis/),
+    ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Ver valores originais' }))
     const fees = screen.getByRole('region', { name: 'Taxas locais · Santos' })
     expect(within(fees).getByText('THC destino')).toBeInTheDocument()

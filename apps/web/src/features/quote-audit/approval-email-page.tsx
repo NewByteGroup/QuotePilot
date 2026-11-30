@@ -167,7 +167,6 @@ export function ApprovalEmailPage() {
                   className="flex-1 text-white hover:opacity-90"
                   style={{ backgroundColor: brandColor }}
                   disabled
-                  title="Disponível quando o core-api expuser a ação no contrato."
                 >
                   Aprovar e enviar ao cliente
                 </Button>
@@ -176,15 +175,13 @@ export function ApprovalEmailPage() {
                 </Button>
               </div>
               <p className="text-muted-foreground text-center text-xs">
-                {
-                  'Link exclusivo de uso único · expira em 24 h · token HMAC {quote_id, org, action}'
-                }
+                Esta é uma prévia. O envio pela interface ainda não está disponível.
               </p>
             </>
           ) : (
             <p className="text-muted-foreground text-sm">
-              Cotação ainda em processamento: o e-mail de aprovação sai quando a composição do preço
-              estiver pronta.
+              Cotação em processamento. A composição do preço aparece aqui quando estiver pronta. O
+              envio pela interface ainda não está disponível.
             </p>
           )}
         </div>
