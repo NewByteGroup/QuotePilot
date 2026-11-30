@@ -125,7 +125,7 @@ export function QuoteAuditPage() {
             })
           }
         />
-        <PricePanel key={quote.id} pricing={pricing} status={quote.status} />
+        <PricePanel key={quote.id} rfqId={quote.id} pricing={pricing} approval={approval} />
       </div>
 
       <PdfPreviewDialog

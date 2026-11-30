@@ -195,16 +195,22 @@ function scaleCents(cents: number, totalCents: bigint): number {
   )
 }
 
+function syntheticLineItemId(rfqNumber: number, sectionIndex: number, itemIndex: number): string {
+  const rfqSuffix = String(rfqNumber).padStart(4, '0').slice(-4)
+  const itemSuffix = String(sectionIndex * 100 + itemIndex + 1).padStart(12, '0')
+  return `22222222-${rfqSuffix}-4000-8000-${itemSuffix}`
+}
+
 function pricingFor(quote: Schemas['InboxQuote']): Schemas['PriceComposition'] | null {
   if (!quote.estimatedTotal || quote.confidencePercent === null) return null
   const totalCents = moneyToCents(quote.estimatedTotal)
   const total = BigInt(totalCents)
   let costCents = 0
-  const sections = priceSectionSeeds(quote).map((section) => ({
+  const sections = priceSectionSeeds(quote).map((section, sectionIndex) => ({
     title: section.title,
     source: section.source,
     note: section.note,
-    items: section.items.map((item: ItemSeed) => {
+    items: section.items.map((item: ItemSeed, itemIndex) => {
       const cents = scaleCents(item.cents, total)
       if (!item.currency) costCents += cents
       return {
@@ -212,7 +218,7 @@ function pricingFor(quote: Schemas['InboxQuote']): Schemas['PriceComposition'] |
         detail: item.detail ?? null,
         amount: centsToMoney(cents, item.currency),
         inferred: item.inferred ?? false,
-        lineItemId: null,
+        lineItemId: syntheticLineItemId(quote.rfqNumber, sectionIndex, itemIndex),
       }
     }),
   }))
@@ -246,15 +252,22 @@ export function mockQuotePdfReady(quote: Schemas['InboxQuote']): boolean {
   return quote.status === 'ready_to_send' || quote.status === 'sent'
 }
 
+function derivedVersionId(quote: Schemas['InboxQuote']): string {
+  const suffix = String(quote.rfqNumber).padStart(12, '0')
+  const candidate = `a1b2c3d4-e5f6-4a7b-8c9d-${suffix}`
+  return candidate === quote.id ? `b2c3d4e5-f6a7-4b8c-9d0e-${suffix}` : candidate
+}
+
 // The approval block mirrors what the real detail endpoint derives:
 // sent quotes are already_approved/sent, ready_to_send ones are an
 // approvable rendered draft, anything earlier has no version yet.
 function approvalFor(quote: Schemas['InboxQuote']): Schemas['QuoteApproval'] {
   const sent = quote.status === 'sent'
   const approvable = quote.status === 'ready_to_send'
+  const hasVersion = Boolean(quote.quoteVersionId) || approvable || sent
   return {
-    quoteVersionId: quote.quoteVersionId ?? (approvable || sent ? quote.id : null),
-    version: quote.quoteVersionId || approvable || sent ? 1 : null,
+    quoteVersionId: quote.quoteVersionId ?? (hasVersion ? derivedVersionId(quote) : null),
+    version: hasVersion ? 1 : null,
     readiness: sent
       ? { ready: false, reason: 'already_approved' }
       : approvable

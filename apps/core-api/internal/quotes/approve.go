@@ -96,6 +96,7 @@ type approveOutcome struct {
 // REJECTED version outright, and reject's idempotent no-op returns them.
 type quoteRow struct {
 	id          uuid.UUID
+	rfqID       uuid.UUID
 	status      string
 	quoteNumber string
 	version     int
@@ -183,12 +184,12 @@ func (e *Endpoints) approve(
 func lockQuote(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) (quoteRow, bool, error) {
 	var q quoteRow
 	err := tx.QueryRow(ctx, `
-		SELECT id, status::text, quote_number, version,
+		SELECT id, rfq_id, status::text, quote_number, version,
 		       approved_at, approved_by_user_id,
 		       rejected_at, rejected_by_user_id, pdf_storage_key,
 		       pricing_result_json
 		FROM app.quotes WHERE id = $1 FOR UPDATE`, quoteID).
-		Scan(&q.id, &q.status, &q.quoteNumber, &q.version,
+		Scan(&q.id, &q.rfqID, &q.status, &q.quoteNumber, &q.version,
 			&q.approvedAt, &q.approvedBy,
 			&q.rejectedAt, &q.rejectedBy, &q.pdfKey, &q.pricingJSON)
 	if errors.Is(err, pgx.ErrNoRows) {

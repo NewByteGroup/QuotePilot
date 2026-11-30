@@ -557,8 +557,10 @@ type EmailAttachment struct {
 
 	// MimeType The MIME type the inbound mail declared; null when the mail
 	// carried none. It is attacker-controlled metadata, never
-	// verified against the bytes — the content endpoint serves it
-	// verbatim, with `application/octet-stream` as the null fallback.
+	// verified against the bytes — the content endpoint validates
+	// it before it reaches a header, with `application/octet-stream`
+	// as the fallback when it is null, empty, unparseable or
+	// header-unsafe.
 	MimeType  *string `json:"mimeType"`
 	SizeBytes int     `json:"sizeBytes"`
 }
@@ -3653,7 +3655,9 @@ type GetQuotePdfResponseObject interface {
 }
 
 type GetQuotePdf200ResponseHeaders struct {
-	ContentDisposition *string
+	CacheControl        *string
+	ContentDisposition  *string
+	XContentTypeOptions *string
 }
 
 type GetQuotePdf200ApplicationPdfResponse struct {
@@ -3668,8 +3672,14 @@ func (response GetQuotePdf200ApplicationPdfResponse) VisitGetQuotePdfResponse(w 
 	if response.ContentLength != 0 {
 		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
 	}
+	if response.Headers.CacheControl != nil {
+		w.Header().Set("Cache-Control", fmt.Sprint(*response.Headers.CacheControl))
+	}
 	if response.Headers.ContentDisposition != nil {
 		w.Header().Set("Content-Disposition", fmt.Sprint(*response.Headers.ContentDisposition))
+	}
+	if response.Headers.XContentTypeOptions != nil {
+		w.Header().Set("X-Content-Type-Options", fmt.Sprint(*response.Headers.XContentTypeOptions))
 	}
 	w.WriteHeader(200)
 
@@ -3878,7 +3888,10 @@ type GetRfqAttachmentContentResponseObject interface {
 }
 
 type GetRfqAttachmentContent200ResponseHeaders struct {
-	ContentDisposition *string
+	CacheControl          *string
+	ContentDisposition    *string
+	ContentSecurityPolicy *string
+	XContentTypeOptions   *string
 }
 
 type GetRfqAttachmentContent200ApplicationOctetStreamResponse struct {
@@ -3893,8 +3906,17 @@ func (response GetRfqAttachmentContent200ApplicationOctetStreamResponse) VisitGe
 	if response.ContentLength != 0 {
 		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
 	}
+	if response.Headers.CacheControl != nil {
+		w.Header().Set("Cache-Control", fmt.Sprint(*response.Headers.CacheControl))
+	}
 	if response.Headers.ContentDisposition != nil {
 		w.Header().Set("Content-Disposition", fmt.Sprint(*response.Headers.ContentDisposition))
+	}
+	if response.Headers.ContentSecurityPolicy != nil {
+		w.Header().Set("Content-Security-Policy", fmt.Sprint(*response.Headers.ContentSecurityPolicy))
+	}
+	if response.Headers.XContentTypeOptions != nil {
+		w.Header().Set("X-Content-Type-Options", fmt.Sprint(*response.Headers.XContentTypeOptions))
 	}
 	w.WriteHeader(200)
 
