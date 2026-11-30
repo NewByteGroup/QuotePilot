@@ -2,6 +2,7 @@ import type { Schemas } from '@/api/client'
 import { useConnectorOverview } from '@/api/queries'
 import { PageHeader, Panel, QueryFallback, StatCard } from '@/components/panel'
 import { StatusPill } from '@/components/status-pill'
+import { formatMeanMinutes } from '@/features/inbox/format'
 import { formatDecimal, formatPercent, formatTime } from '@/lib/format'
 import { MOCK_ENABLED } from '@/lib/mock-flag'
 import { cn } from '@/lib/utils'
@@ -93,7 +94,7 @@ export function ConnectorsPage() {
             <StatCard
               label="Reparos automáticos (7d)"
               value={String(data.stats.repairs7d)}
-              hint={`tempo médio ${data.stats.repairMeanMinutes} min`}
+              hint={`tempo médio ${formatMeanMinutes(data.stats.repairMeanMinutes)}`}
             />
             <StatCard
               label="Snapshots (24h)"
