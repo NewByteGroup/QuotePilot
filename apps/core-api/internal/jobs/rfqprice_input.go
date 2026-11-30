@@ -84,11 +84,14 @@ func (v shipmentVerdict) missing(field string) shipmentVerdict {
 //   - Direction is derived, not extracted: a BR destination means IMPORT,
 //     a BR origin means EXPORT; both-BR and neither-BR park
 //     DIRECTION_AMBIGUOUS (RFC-001 Q15 is open).
-//   - TerminalRequested is always false: it is not an extracted field.
+//   - TerminalRequested comes from the optional "terminal_requested"
+//     extraction key (spec 2026-11-30 decision 5): absent means false;
+//     a present-but-unparsable value parks PRICING_INCOMPLETE like every
+//     malformed optional key.
 //   - QuoteDate is ready_date when extracted, else the pricedAt date —
 //     truncated to day granularity like the tariff validity windows.
-//   - Snapshots stays nil: no extracted_rates_json shape is a repo
-//     contract yet, so no decoder is invented here (flagged).
+//   - Snapshots is populated by the worker from public_snapshots
+//     (rfqprice_snapshot.go), never from the extraction.
 //   - FXRates stays empty here: the worker pins the window
 //     fx.LoadRates returns after the candidate loads (migration 0011);
 //     a currency no feed covered still parks via the engine's own
@@ -143,12 +146,35 @@ func buildShipment(fields map[string]extractedField, pricedAt time.Time) shipmen
 	}
 	v.in.QuoteDate = quoteDateField(fields, pricedAt)
 	v.in.PricedAt = pricedAt
-	// TerminalRequested, Snapshots, FXRates: see the doc comment flags —
-	// FXRates is pinned later in price(), never from the extraction.
-	v.in.TerminalRequested = false
-	v.in.Snapshots = nil
+	if !v.terminalRequested(fields) {
+		return v
+	}
+	// Snapshots load from public_snapshots and FXRates pins later in
+	// price() — see the doc comment flags; neither is an extraction fact.
 	v.in.FXRates = []pricing.FXRate{}
 	return v
+}
+
+// terminalRequested parses the optional "terminal_requested" key
+// (extraction contract, spec 2026-11-30 decision 5): a boolean string
+// "true"/"false" case-insensitive; absent means false. Any other value
+// is malformed input — PRICING_INCOMPLETE, never guessed.
+func (v *shipmentVerdict) terminalRequested(fields map[string]extractedField) bool {
+	s, ok := fieldString(fields, "terminal_requested")
+	if !ok {
+		return true
+	}
+	switch strings.ToLower(s) {
+	case "true":
+		v.in.TerminalRequested = true
+	case "false":
+		v.in.TerminalRequested = false
+	default:
+		v.park = ReviewReasonPricingIncomplete
+		v.field = "terminal_requested"
+		return false
+	}
+	return true
 }
 
 // fieldString returns the trimmed value of a key, ok=false when the key

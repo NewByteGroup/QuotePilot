@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -387,6 +388,23 @@ func orgSlug(ctx context.Context, tx pgx.Tx) (string, error) {
 	var slug string
 	err := tx.QueryRow(ctx, `SELECT (app.get_current_organization()).slug`).Scan(&slug)
 	return slug, err
+}
+
+// snapshotIDs renders the provenance list the rfq.priced audit records:
+// the deduped, sorted ids of every snapshot whose bands fed this quote
+// (sorted so the audit is deterministic regardless of load order).
+func snapshotIDs(bands []pricing.FeeBand) []string {
+	seen := make(map[string]struct{}, len(bands))
+	ids := make([]string, 0, len(bands))
+	for _, b := range bands {
+		id := b.SnapshotID.String()
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 // marshalSlice renders a slice as JSON, normalizing nil to [] so a

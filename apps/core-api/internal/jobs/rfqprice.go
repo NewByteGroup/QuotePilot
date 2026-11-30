@@ -169,6 +169,14 @@ func (w *RfqPriceWorker) price(ctx context.Context, tx pgx.Tx, args PriceArgs, f
 		return nil, fmt.Errorf("jobs: rfq_price: carrier_offers: %w", err)
 	}
 	in.CarrierOffer = offer
+	// Terminal bands: newest healthy snapshot per (connector, location)
+	// for the destination, strict-decoded — a refused payload is audited
+	// and feeds nothing, so the engine's MISSING_TERMINAL_BAND stays
+	// deterministic (spec 2026-11-30).
+	in.Snapshots, err = w.loadTerminalBands(ctx, tx, args, rfq.ID, in.DestLOCODE)
+	if err != nil {
+		return nil, fmt.Errorf("jobs: rfq_price: public_snapshots: %w", err)
+	}
 	// Phase C: pin the window phase B fetched plus whatever other feeds
 	// already stored (CARRIER/CUSTOMS land through their own paths).
 	// The resolver takes newest-at-or-before, so a window that reaches
@@ -295,6 +303,7 @@ func (w *RfqPriceWorker) commitQuote(ctx context.Context, tx pgx.Tx, args PriceA
 		"version":         version,
 		"fallback_reason": fallback,
 		"inputs_hash":     out.InputsHash,
+		"snapshot_ids":    snapshotIDs(in.Snapshots),
 	}); err != nil {
 		return err
 	}
