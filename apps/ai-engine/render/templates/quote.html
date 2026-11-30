@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>{{ quote.quote_number }}</title>
+<style>
+@page {
+  size: A4;
+  margin: 18mm 16mm;
+  @bottom-right { content: "P\00e1 gina " counter(page) " / " counter(pages); font: 8pt "DejaVu Sans", sans-serif; color: #5a6672; }
+}
+body {
+  font: 9pt/1.45 "DejaVu Sans", sans-serif;
+  color: #1a1d21;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.issuer { margin: 0 0 1mm; font-weight: bold; }
+.rule {
+  border-top: 4pt solid {{ brand }};
+  margin-bottom: 8mm;
+}
+h1 {
+  font-size: 16pt;
+  color: #14314f;
+  margin: 0 0 1mm;
+}
+.route {
+  font-size: 16pt;
+  font-weight: bold;
+  color: #14314f;
+  margin: 0 0 4mm;
+}
+.meta {
+  border-top: 0.4pt solid #c9d2da;
+  border-bottom: 0.4pt solid #c9d2da;
+  padding: 2mm 0;
+  margin-bottom: 6mm;
+}
+.meta span { margin-right: 8mm; }
+.meta .label { color: #5a6672; }
+h2 {
+  font-size: 10.5pt;
+  color: #14314f;
+  margin: 6mm 0 2mm;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+thead { display: table-header-group; }
+th {
+  text-align: left;
+  color: #14314f;
+  border-bottom: 0.8pt solid #14314f;
+  padding: 1.5mm 2mm;
+}
+td { padding: 1.5mm 2mm; }
+tr { break-inside: avoid; }
+tbody tr:nth-child(even) { background: #f2f5f8; }
+td.amount, th.amount {
+  text-align: right;
+  white-space: nowrap;
+}
+.subtotal {
+  break-inside: avoid;
+  text-align: right;
+  font-weight: bold;
+  border-top: 0.8pt solid #14314f;
+  padding: 1.5mm 2mm 0;
+}
+.contact {
+  margin-top: 10mm;
+  border-top: 0.4pt solid #c9d2da;
+  padding-top: 2mm;
+  font-size: 8.5pt;
+}
+</style>
+</head>
+<body>
+<div class="rule"></div>
+<p class="issuer">{{ org.name }}</p>
+<h1>Cota&ccedil;&atilde;o de frete {{ quote.quote_number }} (v{{ quote.version }})</h1>
+<p class="route">{{ quote.origin_locode }} &rarr; {{ quote.dest_locode }}</p>
+<div class="meta">
+  {% if quote.quote_date %}<span><span class="label">Data:</span> {{ quote.quote_date.strftime("%d/%m/%Y") }}</span>{% endif %}
+  {% if quote.valid_until %}<span><span class="label">V&aacute;lida at&eacute;:</span> {{ quote.valid_until.strftime("%d/%m/%Y") }}</span>{% endif %}
+  <span><span class="label">Modal:</span> {{ quote.modal }}</span>
+  <span><span class="label">Incoterm:</span> {{ quote.incoterm }}</span>
+  <span><span class="label">Dire&ccedil;&atilde;o:</span> {% if quote.direction == "IMPORT" %}Importa&ccedil;&atilde;o{% else %}Exporta&ccedil;&atilde;o{% endif %}</span>
+  {% if quote.equipment_or_unit %}<span><span class="label">Equipamento:</span> {{ quote.equipment_or_unit }}</span>{% endif %}
+</div>
+{% for group in quote.commercial_groups %}
+<h2>{% if group.group == "INTERNATIONAL_FREIGHT" %}Frete internacional{% elif group.group == "LOCAL_FEES" %}Taxas locais{% else %}Servi&ccedil;os e tributos{% endif %} ({{ group.currency }})</h2>
+<table>
+  <thead>
+    <tr><th>Descri&ccedil;&atilde;o</th><th class="amount">Valor</th></tr>
+  </thead>
+  <tbody>
+    {% for line in group.lines %}
+    <tr>
+      <td>{{ line.description }}</td>
+      <td class="amount">{{ line.sell_original | money(group.currency) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<div class="subtotal">Subtotal: {{ group.sell_original | money(group.currency) }}</div>
+{% endfor %}
+<div class="contact">
+  {{ org.from_name }} &middot; {{ org.reply_to }}
+</div>
+</body>
+</html>

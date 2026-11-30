@@ -1,10 +1,12 @@
-"""Private FastAPI host for inbox classification.
+"""Private FastAPI host for core-api's internal calls.
 
-The host exposes only ``POST /v1/classify`` for core-api inside the private
-service boundary. It authenticates one static service header, bounds the raw
+The host exposes ``POST /v1/classify``, ``POST /v1/extract`` and
+``POST /v1/render/quote`` for core-api inside the private service
+boundary. It authenticates one static service header, bounds the raw
 HTTP body before JSON validation, delegates email semantics to
-``ClassifyRequest``/``InboxClassifier``, and returns a fixed error contract
-without logging payloads or secrets.
+``ClassifyRequest``/``InboxClassifier`` and document semantics to
+``render.document``, and returns a fixed error contract without logging
+payloads or secrets.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import json
 import logging
 import os
 import sys
+from base64 import b64encode
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -24,6 +27,7 @@ from uuid import UUID
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from connectors.openrouter import (
@@ -40,6 +44,8 @@ from connectors.openrouter.inbox_classifier import (
     InboxClassifier,
 )
 from connectors.openrouter.rfq_candidates import EXTRACTION_MODEL
+from render.document import render_pdf
+from render.models import RenderRequest
 from server.extraction import (
     AUDITOR_MODEL,
     DevReferenceData,
@@ -214,6 +220,7 @@ def create_app(
     app.state.extractor = extractor
     _mount_classify(app, expected)
     _mount_extract(app, expected)
+    _mount_render(app, expected)
     return app
 
 
@@ -329,6 +336,36 @@ def _mount_extract(app: FastAPI, expected: tuple[bytes, ...]) -> None:
         result = await _call_extractor(extractor, email)
         _log_request(email.correlation_id, "/v1/extract", result, started)
         return result
+
+
+async def _render_quote(document: RenderRequest) -> JSONResponse:
+    # The PDF is the only artifact on this route — email_html stays
+    # absent while S5 owns the send body (see ai-engine.yaml).
+    try:
+        pdf = await run_in_threadpool(render_pdf, document)
+    except Exception:
+        return _error(500, "render_failed")
+    return JSONResponse({"pdf_b64": b64encode(pdf).decode("ascii")})
+
+
+def _mount_render(app: FastAPI, expected: tuple[bytes, ...]) -> None:
+    @app.post("/v1/render/quote")
+    async def render_quote(request: Request) -> JSONResponse:
+        started = perf_counter()
+        if not _authorized(request, expected):
+            return _error(401, "unauthorized")
+        try:
+            document = RenderRequest.model_validate_json(
+                await _bounded_body(request, 512 * 1024)
+            )
+        except RequestTooLarge:
+            return _error(413, "request_too_large")
+        except (ValueError, ClientDisconnect):
+            return _error(422, "invalid_render_request")
+        response = await _render_quote(document)
+        # Logs carry correlation/status/timing only — never payloads.
+        _log_request(document.correlation_id, "/v1/render/quote", response, started)
+        return response
 
 
 def build_app() -> FastAPI:

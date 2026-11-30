@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -80,11 +81,7 @@ func seedRender(t *testing.T, db *tenantdb.DB, o renderOpts) renderFixture {
 	}
 	if o.pricingJSON == nil {
 		var err error
-		o.pricingJSON, err = json.Marshal(pricing.Output{
-			Status:      pricing.StatusComplete,
-			Warnings:    []string{"CARRIER_OFFER_EXPIRED_FALLBACK"},
-			Assumptions: []pricing.Assumption{pricing.AssumptionTaxesExcluded},
-		})
+		o.pricingJSON, err = json.Marshal(renderPricingOutput())
 		require.NoError(t, err)
 	}
 	if o.lines == 0 && !o.noLines {
@@ -136,14 +133,21 @@ func seedRender(t *testing.T, db *tenantdb.DB, o renderOpts) renderFixture {
 			} else {
 				flags = []byte(`[]`)
 			}
+			// Row 0 pairs with the pinned USD freight group, row 1 with
+			// the pinned BRL local-fees group (renderPricingOutput).
+			currency, amount := "USD", "900.0000"
+			if i%2 == 1 {
+				currency, amount = "BRL", "1750.4500"
+			}
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO app.quote_line_items
 					(organization_id, quote_id, sort_order, category, description, source_type,
 					 original_currency, original_amount, fx_rate_used,
 					 cost_amount_brl, sell_amount_brl, line_confidence, flags)
 				VALUES ($1, $2, $3, $4::app.quote_line_category, $5, 'PRIVATE_TARIFF',
-				        'USD', 900.0000, 5.450000, 4905.00, 5630.00, 0.9000, $6)`,
-				f.org, f.quote, i, renderLineCategory(i), "Ocean freight "+f.number, flags); err != nil {
+				        $6, $7, 5.450000, 4905.00, 5630.00, 0.9000, $8)`,
+				f.org, f.quote, i, renderLineCategory(i), "Ocean freight "+f.number,
+				currency, amount, flags); err != nil {
 				return err
 			}
 		}
@@ -166,6 +170,42 @@ func renderLineCategory(i int) string {
 		return "INTL_FREIGHT"
 	}
 	return "SURCHARGE"
+}
+
+// renderPricingOutput is the pinned pricing_result_json the stage
+// projects: a COMPLETE output whose two lines cover the two seeded
+// quote_line_items rows — a marked-up USD freight line and a
+// pass-through BRL local fee — plus their precomputed per-currency
+// subtotals. Identifiers and descriptions are synthetic.
+func renderPricingOutput() pricing.Output {
+	d := decimal.RequireFromString
+	return pricing.Output{
+		Status:      pricing.StatusComplete,
+		Warnings:    []string{"CARRIER_OFFER_EXPIRED_FALLBACK"},
+		Assumptions: []pricing.Assumption{pricing.AssumptionTaxesExcluded},
+		Lines: []pricing.Line{
+			{
+				Category:       pricing.CategoryIntlFreight,
+				Group:          pricing.GroupInternationalFreight,
+				Description:    "Ocean freight (pinned)",
+				Currency:       "USD",
+				OriginalAmount: d("900"),
+				SellOriginal:   d("1033.03"),
+			},
+			{
+				Category:       pricing.CategorySurcharge,
+				Group:          pricing.GroupLocalFees,
+				Description:    "Local handling fee (pinned)",
+				Currency:       "BRL",
+				OriginalAmount: d("1750.45"),
+				SellOriginal:   d("1750.45"),
+			},
+		},
+		Groups: []pricing.GroupTotal{
+			{Group: pricing.GroupInternationalFreight, Currency: "USD", Sell: d("1033.03")},
+			{Group: pricing.GroupLocalFees, Currency: "BRL", Sell: d("1750.45")},
+		},
+	}
 }
 
 // renderJob wraps args in the job shape Work consumes; attempt 0 leaves
@@ -236,6 +276,24 @@ func TestRfqRenderHappyPath(t *testing.T) {
 	assert.Equal(t, "115", req.Quote.TotalBRL.String(), "final_price_brl becomes total_brl")
 	assert.Equal(t, []string{"CARRIER_OFFER_EXPIRED_FALLBACK"}, req.Quote.Warnings)
 	assert.Equal(t, []string{"TAXES_EXCLUDED"}, req.Quote.Assumptions)
+	// RFC-001 §5/6: the PDF payload is the pinned sell-side projection —
+	// grouped original-currency sell amounts in the output's pinned
+	// order, never costs, BRL totals or FX.
+	require.Len(t, req.Quote.CommercialGroups, 2)
+	freight := req.Quote.CommercialGroups[0]
+	assert.Equal(t, "INTERNATIONAL_FREIGHT", freight.Group)
+	assert.Equal(t, "USD", freight.Currency)
+	assert.Equal(t, "1033.03", freight.SellOriginal.String())
+	require.Len(t, freight.Lines, 1)
+	assert.Equal(t, "Ocean freight (pinned)", freight.Lines[0].Description)
+	assert.Equal(t, "1033.03", freight.Lines[0].SellOriginal.String())
+	local := req.Quote.CommercialGroups[1]
+	assert.Equal(t, "LOCAL_FEES", local.Group)
+	assert.Equal(t, "BRL", local.Currency)
+	assert.Equal(t, "1750.45", local.SellOriginal.String())
+	require.Len(t, local.Lines, 1)
+	assert.Equal(t, "Local handling fee (pinned)", local.Lines[0].Description)
+	assert.Equal(t, "1750.45", local.Lines[0].SellOriginal.String())
 	// Branding rides verbatim — org content, not an identifier.
 	assert.JSONEq(t, `{"primary_color":"#0047FF","logo_key":"brand/logo.png"}`, string(req.Branding))
 	assert.Equal(t, "Test "+f.slug, req.Org.Name)
@@ -407,6 +465,27 @@ func TestRfqRenderStoredDriftCancels(t *testing.T) {
 	err := worker.Work(context.Background(), renderJob(f.org, f.rfq, f.quote, 0, 0))
 	assertJobCancel(t, err)
 	assert.Equal(t, 0, engine.renderCalls, "drift is detected before the paid call")
+	n, meta := auditCount(t, db, f.org, "quote.render_failed")
+	assert.Equal(t, 1, n)
+	assert.Equal(t, "stored_drift", meta["error_class"])
+}
+
+// TestRfqRenderMissingCommercialPricingCancels: a pricing_result_json
+// without the pinned sell-side lines/groups (e.g. a bare COMPLETE
+// envelope) can never produce the customer document — stored drift,
+// cancelled before the paid render call, no PDF pinned.
+func TestRfqRenderMissingCommercialPricingCancels(t *testing.T) {
+	db := testenv.Open(t)
+	f := seedRender(t, db, renderOpts{pricingJSON: []byte(`{"status":"COMPLETE"}`)})
+	engine := &fakeAIEngine{render: renderResult("")}
+	storage := platform.NewFakeStorage()
+	worker := jobs.NewRfqRenderWorker(db, engine, storage)
+
+	err := worker.Work(context.Background(), renderJob(f.org, f.rfq, f.quote, 0, 0))
+	assertJobCancel(t, err)
+	assert.Equal(t, 0, engine.renderCalls, "drift is detected before the paid call")
+	assert.Nil(t, renderQuoteKey(t, db, f))
+	assert.Empty(t, storage.Keys(), "no artifact is written")
 	n, meta := auditCount(t, db, f.org, "quote.render_failed")
 	assert.Equal(t, 1, n)
 	assert.Equal(t, "stored_drift", meta["error_class"])

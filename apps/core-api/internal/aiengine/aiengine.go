@@ -162,6 +162,24 @@ type RenderQuoteData struct {
 	OverallConfidence decimal.Decimal `json:"overall_confidence"`
 	Warnings          []string        `json:"warnings"`
 	Assumptions       []string        `json:"assumptions"`
+	// CommercialGroups is the pinned sell-side document payload: grouped
+	// original-currency sale amounts straight from pricing_result_json —
+	// never costs, BRL totals or FX (RFC-001 §5/6).
+	CommercialGroups []RenderCommercialGroup `json:"commercial_groups"`
+}
+
+// RenderCommercialGroup is a pinned original-currency group for the PDF.
+type RenderCommercialGroup struct {
+	Group        string                 `json:"group"`
+	Currency     string                 `json:"currency"`
+	SellOriginal decimal.Decimal        `json:"sell_original"`
+	Lines        []RenderCommercialLine `json:"lines"`
+}
+
+// RenderCommercialLine is a sell-side document row, without costs or FX.
+type RenderCommercialLine struct {
+	Description  string          `json:"description"`
+	SellOriginal decimal.Decimal `json:"sell_original"`
 }
 
 // RenderLine is one persisted quote_line_items row on the wire.

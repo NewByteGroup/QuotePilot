@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -309,6 +310,14 @@ func TestHTTPRenderQuote(t *testing.T) {
 			Lines:       []aiengine.RenderLine{{Category: "INTL_FREIGHT"}},
 			Warnings:    []string{},
 			Assumptions: []string{},
+			CommercialGroups: []aiengine.RenderCommercialGroup{{
+				Group: "INTERNATIONAL_FREIGHT", Currency: "USD",
+				SellOriginal: decimal.RequireFromString("1033.03"),
+				Lines: []aiengine.RenderCommercialLine{{
+					Description:  "Ocean freight",
+					SellOriginal: decimal.RequireFromString("1033.03"),
+				}},
+			}},
 		},
 		Branding: json.RawMessage(`{"primary_color":"#0047FF"}`),
 		Org:      aiengine.RenderOrg{Name: "Acme", FromName: "Acme Ops", ReplyTo: "ops@acme.test"},
@@ -324,6 +333,17 @@ func TestHTTPRenderQuote(t *testing.T) {
 	require.NotNil(t, quote)
 	assert.Equal(t, "ACME-2026-0042", quote["quote_number"])
 	assert.Equal(t, "IMPORT", quote["direction"])
+	// commercial_groups carry pinned sell amounts — Go decimal marshals
+	// as a JSON string, matching the contract's decimal-string shape.
+	assert.Equal(t, []any{map[string]any{
+		"group":         "INTERNATIONAL_FREIGHT",
+		"currency":      "USD",
+		"sell_original": "1033.03",
+		"lines": []any{map[string]any{
+			"description":   "Ocean freight",
+			"sell_original": "1033.03",
+		}},
+	}}, quote["commercial_groups"])
 	assert.Equal(t, map[string]any{"primary_color": "#0047FF"}, srv.lastBody["branding"],
 		"branding_json travels verbatim")
 	org, _ := srv.lastBody["org"].(map[string]any)

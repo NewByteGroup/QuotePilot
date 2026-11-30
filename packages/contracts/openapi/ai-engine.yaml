@@ -196,10 +196,9 @@ paths:
     post:
       summary: Stage 4 quote document render (S4 rfq_render)
       description: |
-        PROVISIONAL route — pending engine-owner alignment, the
-        same process classify/extract/parse went through. Renders one
-        quote version (Jinja2 + WeasyPrint) to PDF plus the optional email
-        HTML. The request carries tenant content and the org's
+        Renders one quote version to PDF (Jinja2 + WeasyPrint). The response
+        may include email HTML; the current implementation returns only the PDF.
+        The request carries tenant content and the org's
         branding_json verbatim — never organization_id (rule 2). The
         response is untrusted: core-api re-validates (pdf_b64 decodes to
         %PDF bytes under the size bound) before persisting anything.
@@ -218,7 +217,8 @@ paths:
                   type: object
                   required: [quote_number, version, modal, direction, incoterm,
                              origin_locode, dest_locode, lines, total_brl,
-                             overall_confidence, warnings, assumptions]
+                             overall_confidence, warnings, assumptions,
+                             commercial_groups]
                   additionalProperties: false
                   properties:
                     quote_number: { type: string, minLength: 1 }
@@ -250,23 +250,45 @@ paths:
                         properties:
                           category:
                             type: string
-                            enum: [INTL_FREIGHT, ORIGIN_CHARGES, TERMINAL_STORAGE_THC, CUSTOMS_DISPATCH, SURCHARGE]
+                            enum: [INTL_FREIGHT, ORIGIN_CHARGES, TERMINAL_STORAGE_THC, CUSTOMS_DISPATCH, SURCHARGE, INSURANCE, DESTINATION_CHARGES]
                           description: { type: string }
                           original_currency: { type: string, pattern: "^[A-Z]{3}$" }
-                          original_amount: { type: number, description: "Decimal amount in the original currency" }
-                          fx_rate_used: { type: number, description: "Decimal rate applied to BRL" }
-                          sell_amount_brl: { type: number, description: "Decimal sell amount, BRL" }
+                          original_amount:
+                            description: "Decimal net amount in the original currency — legacy pricing field, internal only (never printed)"
+                            allOf: [{ $ref: "#/components/schemas/RenderLegacyDecimal" }]
+                          fx_rate_used:
+                            description: "Decimal rate applied to BRL — legacy pricing field, internal only (never printed)"
+                            allOf: [{ $ref: "#/components/schemas/RenderLegacyDecimal" }]
+                          sell_amount_brl:
+                            description: "Decimal sell amount, BRL — legacy pricing field, internal only (never printed)"
+                            allOf: [{ $ref: "#/components/schemas/RenderLegacyDecimal" }]
                           flags:
                             type: array
                             items: { type: string }
-                    total_brl: { type: number, description: "Decimal final_price_brl — the internal BRL total" }
-                    overall_confidence: { type: number, minimum: 0, maximum: 1 }
+                    commercial_groups:
+                      type: array
+                      minItems: 1
+                      description: "Required sell-only pinned payload the PDF renders — grouped original-currency sale amounts from pricing_result_json. The legacy pricing fields (original_amount, fx_rate_used, sell_amount_brl, total_brl) are internal and must not appear in customer output (RFC-001 §5/6)."
+                      items: { $ref: "#/components/schemas/RenderCommercialGroup" }
+                    total_brl:
+                      description: "Decimal final_price_brl — the internal BRL total; legacy field, never printed"
+                      allOf: [{ $ref: "#/components/schemas/RenderLegacyDecimal" }]
+                    overall_confidence:
+                      description: "Decimal confidence — Core encodes it as a JSON string; numeric callers are also accepted"
+                      oneOf:
+                        - type: number
+                          minimum: 0
+                          maximum: 1
+                        - type: string
+                          pattern: "^(0(\\.[0-9]+)?|1(\\.0+)?)$"
                     warnings:
                       type: array
                       items: { type: string }
+                      description: "Raw internal warning codes — wire only, never printed on the customer document"
                     assumptions:
                       type: array
                       items: { type: string }
+                      description: "Raw internal assumption codes — wire only, never printed on the customer document"
                 branding:
                   type: object
                   description: "organizations.branding_json verbatim — arbitrary tenant-supplied JSON"
@@ -280,7 +302,7 @@ paths:
                     reply_to: { type: string, description: "organizations.outbound_reply_to" }
       responses:
         "200":
-          description: The rendered artifacts — PDF as base64, email HTML as text.
+          description: Base64-encoded PDF, with optional email HTML.
           content:
             application/json:
               schema:
@@ -359,6 +381,41 @@ components:
       name: X-Internal-Service-Key
       description: AI_ENGINE_SERVICE_TOKEN shared service key (ADR-005 §10)
   schemas:
+    RenderLegacyDecimal:
+      description: Decimal. Core encodes this value as a JSON string; numeric callers are also accepted.
+      oneOf:
+        - type: string
+          pattern: "^-?[0-9]+(\\.[0-9]+)?$"
+        - type: number
+    RenderCommercialGroup:
+      type: object
+      required: [group, currency, sell_original, lines]
+      additionalProperties: false
+      description: "One pinned (payload group, currency) sale subtotal with its document rows — sell-side only, no costs or FX."
+      properties:
+        group:
+          type: string
+          enum: [INTERNATIONAL_FREIGHT, LOCAL_FEES, SERVICE_TAXES]
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+        sell_original:
+          type: string
+          pattern: "^-?[0-9]{1,16}(\\.[0-9]{1,2})?$"
+          description: "Decimal string — the pinned per-currency sell subtotal (Go shopspring/decimal wire form)"
+        lines:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/RenderCommercialLine" }
+    RenderCommercialLine:
+      type: object
+      required: [description, sell_original]
+      additionalProperties: false
+      description: "One sell-side document row — description plus pinned original-currency sale amount only."
+      properties:
+        description: { type: string }
+        sell_original:
+          type: string
+          pattern: "^-?[0-9]{1,16}(\\.[0-9]{1,2})?$"
+          description: "Decimal string — the pinned line sale amount"
     Classification:
       type: object
       required: [label, probabilities]

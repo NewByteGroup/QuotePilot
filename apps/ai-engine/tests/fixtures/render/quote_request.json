@@ -1,0 +1,65 @@
+{
+  "correlation_id": "7b6d2c41-3f8e-4c5a-9d1b-2e4f6a8c0e1d",
+  "quote": {
+    "quote_number": "ACME-2026-0042",
+    "version": 1,
+    "quote_date": "2026-03-15",
+    "modal": "FCL",
+    "direction": "IMPORT",
+    "incoterm": "FOB",
+    "origin_locode": "CNSHA",
+    "dest_locode": "BRSSZ",
+    "equipment_or_unit": "40HC",
+    "lines": [
+      {
+        "category": "INTL_FREIGHT",
+        "description": "Ocean freight",
+        "original_currency": "USD",
+        "original_amount": "900",
+        "fx_rate_used": "5.45",
+        "sell_amount_brl": "4905.00",
+        "flags": ["MIN_MARKUP_APPLIED"]
+      },
+      {
+        "category": "INSURANCE",
+        "description": "<img src=\"https://unsafe.invalid/test\">",
+        "original_currency": "BRL",
+        "original_amount": "1750.45",
+        "fx_rate_used": "1",
+        "sell_amount_brl": "1750.45",
+        "flags": []
+      }
+    ],
+    "commercial_groups": [
+      {
+        "group": "INTERNATIONAL_FREIGHT",
+        "currency": "USD",
+        "sell_original": "1033.03",
+        "lines": [
+          { "description": "Ocean freight", "sell_original": "1033.03" }
+        ]
+      },
+      {
+        "group": "LOCAL_FEES",
+        "currency": "BRL",
+        "sell_original": "1750.45",
+        "lines": [
+          {
+            "description": "<img src=\"https://unsafe.invalid/test\">",
+            "sell_original": "1750.45"
+          }
+        ]
+      }
+    ],
+    "total_brl": "6655.00",
+    "overall_confidence": "0.9",
+    "warnings": ["CARRIER_OFFER_EXPIRED_FALLBACK"],
+    "assumptions": ["TAXES_EXCLUDED"]
+  },
+  "branding": { "primary_color": "#0047FF" },
+  "org": {
+    "name": "Acme Logistics",
+    "from_name": "Acme Ops",
+    "reply_to": "ops@acme.test"
+  }
+}

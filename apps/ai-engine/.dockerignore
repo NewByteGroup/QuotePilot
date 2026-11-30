@@ -3,6 +3,8 @@
 !uv.lock
 !connectors/
 !connectors/**
+!render/
+!render/**
 !server/
 !server/**
 **/__pycache__/
