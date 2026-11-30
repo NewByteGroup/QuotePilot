@@ -180,8 +180,8 @@ export function ApprovalEmailPage() {
             </>
           ) : (
             <p className="text-muted-foreground text-sm">
-              Cotação ainda em processamento: o e-mail de aprovação sai quando a composição do preço
-              estiver pronta.
+              Cotação em processamento. A composição do preço aparece aqui quando estiver pronta. O
+              envio pela interface ainda não está disponível.
             </p>
           )}
         </div>

@@ -186,9 +186,10 @@ export function PricePanel({ pricing, status }: PricePanelProps) {
               <Button disabled>{status === 'sent' ? 'Enviado' : 'Aprovar e enviar'}</Button>
             </div>
             <p className="text-muted-foreground text-xs">
+              Reprovar e editar valores ainda não estão disponíveis.{' '}
               {status === 'sent'
                 ? 'Cotação enviada ao cliente.'
-                : 'Reprovar e editar valores ainda não estão disponíveis. A aprovação e o envio pela interface estão indisponíveis.'}
+                : 'A aprovação e o envio pela interface estão indisponíveis.'}
             </p>
           </div>
         </>
