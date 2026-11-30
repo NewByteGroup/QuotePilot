@@ -288,6 +288,7 @@ func (e *Endpoints) priceComposition(ctx context.Context, tx pgx.Tx, q quoteRow,
 		Margin:                   authapi.Money{Amount: q.finalPrice.Sub(q.totalCost).String(), Currency: "BRL"},
 		ConfidencePercent:        int(q.overallConf.Mul(decimal.NewFromInt(100)).Round(0).IntPart()),
 		Fx:                       appliedFx(out),
+		UsdDisplay:               usdDisplayFor(out.QuoteUSDDisplay()),
 		RecalcFxThresholdPercent: recalcFxThresholdPercent,
 	}
 	if total, currency, ok := sellTotal(out.Groups); ok {
@@ -329,6 +330,7 @@ var priceSectionTitles = map[pricing.PayloadGroup]string{
 // description labels, the charge code details, and each line's
 // original-currency sell are the items.
 func priceSections(out pricing.Output) []authapi.PriceSection {
+	display := out.QuoteUSDDisplay()
 	sections := make([]authapi.PriceSection, 0, len(out.Groups))
 	seen := make(map[pricing.PayloadGroup]bool, len(out.Groups))
 	for _, g := range out.Groups {
@@ -342,7 +344,7 @@ func priceSections(out pricing.Output) []authapi.PriceSection {
 		}
 		sections = append(sections, authapi.PriceSection{
 			Title: title,
-			Items: priceItems(out.Lines, g.Group),
+			Items: priceItems(out.Lines, g.Group, display),
 		})
 	}
 	return sections
@@ -351,9 +353,9 @@ func priceSections(out pricing.Output) []authapi.PriceSection {
 // priceItems filters the lines of one group into contract items. inferred
 // is always false — engine lines are computed, never assumed; the
 // extraction list carries the inference flags.
-func priceItems(lines []pricing.Line, group pricing.PayloadGroup) []authapi.PriceItem {
+func priceItems(lines []pricing.Line, group pricing.PayloadGroup, display *pricing.USDDisplay) []authapi.PriceItem {
 	items := []authapi.PriceItem{}
-	for _, l := range lines {
+	for i, l := range lines {
 		if l.Group != group {
 			continue
 		}
@@ -368,9 +370,34 @@ func priceItems(lines []pricing.Line, group pricing.PayloadGroup) []authapi.Pric
 			detail := l.ChargeCode
 			item.Detail = &detail
 		}
+		if display != nil {
+			amount := usdMoney(display.SellLines[i])
+			item.UsdAmount = &amount
+		}
 		items = append(items, item)
 	}
 	return items
+}
+
+func usdDisplayFor(display *pricing.USDDisplay) *authapi.UsdDisplay {
+	if display == nil {
+		return nil
+	}
+	rates := make([]authapi.UsdDisplayRate, 0, len(display.Rates))
+	for _, rate := range display.Rates {
+		rates = append(rates, authapi.UsdDisplayRate{
+			Source:   authapi.PTAX,
+			Currency: rate.Currency,
+			RateDate: openapi_types.Date{Time: rate.Date},
+			Rate:     rate.Rate.String(),
+		})
+	}
+	return &authapi.UsdDisplay{
+		TotalCost:     usdMoney(display.TotalCost),
+		ProposalTotal: usdMoney(display.ProposalTotal),
+		Margin:        usdMoney(display.Margin),
+		Rates:         rates,
+	}
 }
 
 // appliedFx renders the first applied rate — deduped and sorted by the

@@ -207,6 +207,10 @@ func (w *RfqPriceWorker) price(ctx context.Context, tx pgx.Tx, args PriceArgs, f
 		// Deterministic: cancel, never retry (spec §3).
 		return errors.New("jobs: rfq_price: extraction_confidence is NULL"), nil
 	}
+	out.USDDisplay, err = loadUSDDisplay(ctx, tx, in.PricedAt, out.Lines)
+	if err != nil {
+		return nil, err
+	}
 	return nil, w.commitQuote(ctx, tx, args, rfq, in, out)
 }
 

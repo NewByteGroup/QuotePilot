@@ -345,6 +345,21 @@ func (e SessionUserRole) Valid() bool {
 	}
 }
 
+// Defines values for UsdDisplayRateSource.
+const (
+	PTAX UsdDisplayRateSource = "PTAX"
+)
+
+// Valid indicates whether the value is a known member of the UsdDisplayRateSource enum.
+func (e UsdDisplayRateSource) Valid() bool {
+	switch e {
+	case PTAX:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UserLanguage.
 const (
 	En UserLanguage = "en"
@@ -497,6 +512,9 @@ type InboxQuote struct {
 	// for the inbox list.
 	Status  InboxQuoteStatus `json:"status"`
 	Subject string           `json:"subject"`
+
+	// UsdTotal Complete USD display equivalent, when available for this quote version.
+	UsdTotal *Money `json:"usdTotal,omitempty"`
 }
 
 // InboxQuotePage defines model for InboxQuotePage.
@@ -744,15 +762,17 @@ type PriceComposition struct {
 	RecalcFxThresholdPercent DecimalPercent `json:"recalcFxThresholdPercent"`
 	Sections                 []PriceSection `json:"sections"`
 	TotalCost                Money          `json:"totalCost"`
+	UsdDisplay               *UsdDisplay    `json:"usdDisplay,omitempty"`
 	ValidityHours            int            `json:"validityHours"`
 }
 
 // PriceItem defines model for PriceItem.
 type PriceItem struct {
-	Amount   Money   `json:"amount"`
-	Detail   *string `json:"detail"`
-	Inferred bool    `json:"inferred"`
-	Label    string  `json:"label"`
+	Amount    Money   `json:"amount"`
+	Detail    *string `json:"detail"`
+	Inferred  bool    `json:"inferred"`
+	Label     string  `json:"label"`
+	UsdAmount *Money  `json:"usdAmount,omitempty"`
 }
 
 // PriceSection defines model for PriceSection.
@@ -1010,6 +1030,27 @@ type SwitchOrganizationRequest struct {
 
 // UnLocode Example: BRSSZ
 type UnLocode = string
+
+// UsdDisplay Internal USD equivalent pinned to the quote version; not a billing currency.
+type UsdDisplay struct {
+	Margin        Money            `json:"margin"`
+	ProposalTotal Money            `json:"proposalTotal"`
+	Rates         []UsdDisplayRate `json:"rates"`
+	TotalCost     Money            `json:"totalCost"`
+}
+
+// UsdDisplayRate defines model for UsdDisplayRate.
+type UsdDisplayRate struct {
+	Currency string `json:"currency"`
+
+	// Rate BRL per one unit of currency, PTAX closing sell.
+	Rate     string               `json:"rate"`
+	RateDate openapi_types.Date   `json:"rateDate"`
+	Source   UsdDisplayRateSource `json:"source"`
+}
+
+// UsdDisplayRateSource defines model for UsdDisplayRate.Source.
+type UsdDisplayRateSource string
 
 // UserLanguage Language core-api uses for the texts it sends to this user.
 type UserLanguage string

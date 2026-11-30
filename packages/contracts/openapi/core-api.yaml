@@ -1438,6 +1438,12 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/Money'
+        usdTotal:
+          description: Complete USD display equivalent, when available for this quote version.
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Money'
         confidencePercent:
           description: Deterministic extraction confidence (RFC-004). Null while processing.
           type: integer
@@ -1635,6 +1641,11 @@ components:
           $ref: '#/components/schemas/Money'
         proposalTotal:
           $ref: '#/components/schemas/Money'
+        usdDisplay:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/UsdDisplay'
         confidencePercent:
           type: integer
           minimum: 0
@@ -1688,8 +1699,45 @@ components:
           nullable: true
         amount:
           $ref: '#/components/schemas/Money'
+        usdAmount:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Money'
         inferred:
           type: boolean
+    UsdDisplay:
+      type: object
+      description: Internal USD equivalent pinned to the quote version; not a billing currency.
+      required: [totalCost, proposalTotal, margin, rates]
+      properties:
+        totalCost:
+          $ref: '#/components/schemas/Money'
+        proposalTotal:
+          $ref: '#/components/schemas/Money'
+        margin:
+          $ref: '#/components/schemas/Money'
+        rates:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsdDisplayRate'
+    UsdDisplayRate:
+      type: object
+      required: [source, currency, rateDate, rate]
+      properties:
+        source:
+          type: string
+          enum: [PTAX]
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        rateDate:
+          type: string
+          format: date
+        rate:
+          type: string
+          description: BRL per one unit of currency, PTAX closing sell.
+          pattern: '^\d+(\.\d+)?$'
     DecimalPercent:
       type: string
       pattern: "^\\d+(\\.\\d+)?$"

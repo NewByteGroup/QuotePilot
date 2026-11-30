@@ -889,6 +889,8 @@ export interface components {
             status: components["schemas"]["InboxQuoteStatus"];
             /** @description Null while the quote is still processing. */
             estimatedTotal: components["schemas"]["Money"] | null;
+            /** @description Complete USD display equivalent, when available for this quote version. */
+            usdTotal?: components["schemas"]["Money"] | null;
             /** @description Deterministic extraction confidence (RFC-004). Null while processing. */
             confidencePercent: number | null;
             /**
@@ -970,6 +972,7 @@ export interface components {
             marginPercent: string;
             margin: components["schemas"]["Money"];
             proposalTotal: components["schemas"]["Money"];
+            usdDisplay?: components["schemas"]["UsdDisplay"] | null;
             confidencePercent: number;
             /** @description First applied FX rate; null when nothing was converted. */
             fx: components["schemas"]["AppliedFxRate"] | null;
@@ -991,7 +994,24 @@ export interface components {
             label: string;
             detail: string | null;
             amount: components["schemas"]["Money"];
+            usdAmount?: components["schemas"]["Money"] | null;
             inferred: boolean;
+        };
+        /** @description Internal USD equivalent pinned to the quote version; not a billing currency. */
+        UsdDisplay: {
+            totalCost: components["schemas"]["Money"];
+            proposalTotal: components["schemas"]["Money"];
+            margin: components["schemas"]["Money"];
+            rates: components["schemas"]["UsdDisplayRate"][];
+        };
+        UsdDisplayRate: {
+            /** @enum {string} */
+            source: "PTAX";
+            currency: string;
+            /** Format: date */
+            rateDate: string;
+            /** @description BRL per one unit of currency, PTAX closing sell. */
+            rate: string;
         };
         /** @description Percentage as a decimal string (no floats), e.g. "12.0". */
         DecimalPercent: string;
