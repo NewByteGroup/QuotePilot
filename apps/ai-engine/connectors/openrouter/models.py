@@ -25,7 +25,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictFloat
 
 
 class OpenRouterModel(BaseModel):
@@ -114,7 +114,7 @@ class NoulAnswer(OpenRouterModel):
     """
 
     type: Literal["noul"]
-    noul: float
+    noul: StrictFloat
     probabilities: dict[str, float] | None = None
     confidence: float | None = None
 
@@ -124,7 +124,7 @@ class ChoiceAnswer(OpenRouterModel):
 
     type: Literal["choice"]
     choice: str
-    probabilities: dict[str, float] | None = None
+    probabilities: dict[str, StrictFloat] | None = None
     confidence: float | None = None
 
 

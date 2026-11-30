@@ -29,8 +29,34 @@ Requires Node 22 (`.nvmrc`) and pnpm (`corepack enable`). Run `pnpm install` fro
   on for `vite dev`, on for Cloudflare Pages builds of branches other than
   `main` (injected by `vite.config.ts` via `CF_PAGES_BRANCH`), off for
   production builds. Set `VITE_API_MOCK=true` to opt a production build into
-  the mock, `false` to call a real `core-api`.
-- `VITE_CORE_API_MOCK` (`'true' | 'false'`): with the mock on, `false` sends the endpoints
-  core-api already serves (`/auth/*`, `/me`) through the `/api` proxy to `CORE_API_URL`
-  (default `http://localhost:8080`) while the rest stays mocked.
-- `VITE_API_BASE_URL`: API base URL (default `/api`).
+  the mock, `false` to call a real `core-api` with no mocked endpoints.
+- `VITE_CORE_API_MOCK` (`'true' | 'false'`): with `VITE_API_MOCK=true`, `false`
+  selects the hybrid live-quote mode. The core-api routes the deployment really
+  serves bypass MSW: the auth/session gateway, `/me`, the ops reads, and the
+  quote workflow endpoints `/v1/session`, `/v1/session/organization`,
+  `/v1/inbox/quotes`, and `/v1/quotes/{quoteId}`. The remaining web-api
+  sections (rates, pricing rules, company identity, connectors, and repairs)
+  stay mocked and are labelled as simulated in the UI. Because the preferences
+  mock is not mounted in this mode, the settings dialog is absent rather than
+  pretending to save.
+- `VITE_API_BASE_URL`: API base URL (default `/api` for the local same-origin
+  proxy). Each deployment supplies its own value at build time; for a static
+  deployment without a same-origin proxy this is the deployment's public core
+  API base, for example
+  `VITE_API_BASE_URL=https://api.quotepilot.dev.newbyte.online`. Serve the app
+  on a same-site custom domain or use a same-origin proxy so the browser can
+  send session cookies; a `pages.dev` preview cannot use those cookies with
+  the `newbyte.online` API. No secret is baked into the web build.
+
+A hybrid live-quote build uses real session, organization-switch, inbox and
+quote-detail traffic while keeping the unavailable routes mocked:
+
+```sh
+VITE_API_MOCK=true \
+VITE_CORE_API_MOCK=false \
+VITE_API_BASE_URL=https://api.quotepilot.dev.newbyte.online \
+pnpm build
+```
+
+With `VITE_CORE_API_MOCK` unset or `true`, the whole contract remains mocked
+whenever `VITE_API_MOCK=true` (the local development default).

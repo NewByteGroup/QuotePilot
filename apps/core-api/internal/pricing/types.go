@@ -123,6 +123,18 @@ const (
 	ChargeOther             ChargeCategory = "OTHER"
 )
 
+// ChargeBasis mirrors app.charge_basis (0019): how a private tariff row
+// is rated — flat per shipment (PER_PROCESS), per container, per
+// weight-or-measure (PER_WM, the LCL/AIR convention) or per kilogram.
+type ChargeBasis string
+
+const (
+	BasisPerProcess   ChargeBasis = "PER_PROCESS"
+	BasisPerContainer ChargeBasis = "PER_CONTAINER"
+	BasisPerWM        ChargeBasis = "PER_WM"
+	BasisPerKg        ChargeBasis = "PER_KG"
+)
+
 // SourceType mirrors app.line_source_type.
 type SourceType string
 

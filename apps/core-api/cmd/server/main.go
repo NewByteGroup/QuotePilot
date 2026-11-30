@@ -76,7 +76,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	riverClient, err := startJobs(ctx, db, store, mailer, newReceiver(&cfg), newSender(&cfg), newStorage(), newOutboundFrom(&cfg), newAIEngine(&cfg), newRateFetcher(&cfg))
+	riverClient, err := startJobs(ctx, db, store, mailer, newReceiver(&cfg), newSender(&cfg), newStorage(), newOutboundFrom(&cfg), newAIEngine(&cfg), newRateFetcher(&cfg), cfg.AIEngineDevReferenceData)
 	if err != nil {
 		return err
 	}
@@ -358,8 +358,14 @@ func buildInbox(db *tenantdb.DB, store *platform.Store, enqueue inbox.EnqueueIng
 	return inbox.NewServer(db, store, store, verifier, enqueue, slog.Default()), nil
 }
 
-// buildMux composes the surfaces with per-route middleware. Correlation is
-// outermost on every mount so each request's logs share one id; CheckOrigin
+// buildMux composes the surfaces with per-route middleware and returns the
+// whole mux wrapped in CORS, the one layer outermost of all: a browser
+// preflight declares no route and carries no cookie, so it must be answered
+// before it can reach CheckOrigin or Authenticate — anywhere deeper it
+// would die as a 403 or the catch-all 404 instead of the allow answer the
+// deployed web app needs (ADR-005 section 4 keeps CORS additive to the CSRF
+// check, never a replacement). Correlation is outermost on every mount so
+// each request's logs share one id; CheckOrigin
 // guards the state-changing mounts (/auth cookie flows, the webhook) —
 // same-origin callers, the WEB_URL-trusted web app and non-browser clients
 // pass, cross-site browser posts die before reaching a handler. /me wraps
@@ -367,7 +373,7 @@ func buildInbox(db *tenantdb.DB, store *platform.Store, enqueue inbox.EnqueueIng
 // /me/organization adds ResolveTenant — the tenant-scoped read path. The
 // /auth/* routes run without auth middleware: they are the credential
 // exchange itself.
-func buildMux(cfg *platform.Config, store *platform.Store, authSrv, inboxSrv http.Handler) *http.ServeMux {
+func buildMux(cfg *platform.Config, store *platform.Store, authSrv, inboxSrv http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/auth/", platform.Correlation(platform.CheckOrigin(cfg)(authSrv)))
 	mux.Handle("GET /me", platform.Correlation(platform.Authenticate(cfg)(authSrv)))
@@ -436,7 +442,9 @@ func buildMux(cfg *platform.Config, store *platform.Store, authSrv, inboxSrv htt
 	// the router's plain-text 404/405 would be the only non-contract
 	// payload left on the surface.
 	mux.Handle("/", platform.Correlation(http.HandlerFunc(notFoundJSON)))
-	return mux
+	// CORS wraps the finished mux — outermost of every layer — so an OPTIONS
+	// preflight is answered here and never reaches a per-route CheckOrigin.
+	return platform.CORS(cfg)(mux)
 }
 
 // notFoundJSON is the mux's catch-all — route misses and wrong methods
@@ -452,6 +460,15 @@ func notFoundJSON(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(body)
 }
 
+// newExtractWorker binds the extraction worker's demo-only reference gate in
+// one testable factory instead of relying on post-construction wiring at the
+// composition root.
+func newExtractWorker(db tenantdb.TenantRunner, engine aiengine.Client, storage platform.ObjectStorage, allowDevReferences bool) *jobs.RfqExtractWorker {
+	worker := jobs.NewRfqExtractWorker(db, engine, storage)
+	worker.AllowDevReferences = allowDevReferences
+	return worker
+}
+
 // startJobs builds the River client over the qp_app pool — the driver
 // shares the request path's connections — with the worker registry: the
 // spike's echo_tenant plus auth_mail_send, the durable magic-link delivery
@@ -460,14 +477,14 @@ func notFoundJSON(w http.ResponseWriter, _ *http.Request) {
 // per-job path leaves dead (migration 0014), and rfq_ingest, stage S1 of
 // the quote pipeline (spec section 4). The reindexer is disabled (its
 // fast schedule was a spike affordance; production never owns it).
-func startJobs(ctx context.Context, db *tenantdb.DB, store *platform.Store, mailer platform.MailSender, recv resend.Receiver, sender resend.Sender, storage platform.ObjectStorage, outboundFrom string, engine aiengine.Client, fetcher carrier.Fetcher) (*river.Client[pgx.Tx], error) {
+func startJobs(ctx context.Context, db *tenantdb.DB, store *platform.Store, mailer platform.MailSender, recv resend.Receiver, sender resend.Sender, storage platform.ObjectStorage, outboundFrom string, engine aiengine.Client, fetcher carrier.Fetcher, allowDevReferences bool) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, jobs.NewEchoTenantWorker(db))
 	river.AddWorker(workers, jobs.NewAuthMailWorker(store, mailer, time.Now))
 	river.AddWorker(workers, jobs.NewAuthMailSweepWorker(store))
 	ingest := jobs.NewRfqIngestWorker(db, recv, storage)
 	river.AddWorker(workers, ingest)
-	extract := jobs.NewRfqExtractWorker(db, engine, storage)
+	extract := newExtractWorker(db, engine, storage, allowDevReferences)
 	river.AddWorker(workers, extract)
 	rates := jobs.NewRfqRatesWorker(db, fetcher, time.Now)
 	river.AddWorker(workers, rates)

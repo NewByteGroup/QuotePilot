@@ -59,6 +59,8 @@ type RfqExtractWorker struct {
 	AIEngine aiengine.Client
 	// Storage fetches attachment bytes by rfq_attachments.storage_key.
 	Storage platform.ObjectStorage
+	// AllowDevReferences accepts the fixed synthetic reference version in demo smoke lanes only.
+	AllowDevReferences bool
 	// Inserter is the River client; assigned post-build (see RfqIngestWorker).
 	Inserter JobInserter
 }
@@ -161,7 +163,7 @@ func (w *RfqExtractWorker) extractFields(ctx context.Context, tx pgx.Tx, args Ex
 	if err != nil {
 		return w.engineError(ctx, tx, args, rfq, attempt, maxAttempts, err)
 	}
-	report, err := aiengine.ValidateExtraction(raw)
+	report, err := aiengine.ValidateExtraction(raw, w.AllowDevReferences)
 	if err != nil {
 		return w.contractViolation(ctx, tx, args, rfq, attempt, err)
 	}

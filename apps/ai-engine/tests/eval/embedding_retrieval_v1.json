@@ -1,0 +1,42 @@
+{
+  "version": "synthetic-fcl-v1",
+  "queries": [
+    {
+      "id": "import-flexible",
+      "lane": ["DEHAM", "BRSSZ", "FCL", "40HC"],
+      "text": "Hamburgo para Santos, conteiner high cube de 40 pes. Prazo flexivel; aceitamos conexao e queremos a opcao economica.",
+      "relevant": ["i30", "i40"]
+    },
+    {
+      "id": "import-urgent",
+      "lane": ["DEHAM", "BRSSZ", "FCL", "40HC"],
+      "text": "Urgent factory stock. Need the quickest sailing Hamburg to Santos for one 40-foot high cube, with no transshipment.",
+      "relevant": ["i20"]
+    },
+    {
+      "id": "export-food",
+      "lane": ["BRPNG", "NLRTM", "FCL", "20DV"],
+      "text": "Exportar cafe verde ensacado de Paranagua a Roterda. 20 pes seco, unidade apropriada para alimentos e protecao contra umidade.",
+      "relevant": ["e40"]
+    },
+    {
+      "id": "export-breakable",
+      "lane": ["BRPNG", "NLRTM", "FCL", "20DV"],
+      "text": "Paranagua to Rotterdam in a 20-foot dry box: fragile glass equipment. Need blocking and bracing and fewer handling transfers.",
+      "relevant": ["e30"]
+    }
+  ],
+  "candidates": [
+    {"id": "i10", "lane": ["DEHAM", "BRSSZ", "FCL", "40HC"], "text": "Hamburg to Santos 40HC: fixed premium allocation with priority rollover protection."},
+    {"id": "i20", "lane": ["DEHAM", "BRSSZ", "FCL", "40HC"], "text": "Hamburg to Santos 40HC: nonstop expedited departure on the shortest advertised transit."},
+    {"id": "i30", "lane": ["DEHAM", "BRSSZ", "FCL", "40HC"], "text": "Hamburgo a Santos 40HC: tarifa basica com transbordo e janela de embarque variavel."},
+    {"id": "i40", "lane": ["DEHAM", "BRSSZ", "FCL", "40HC"], "text": "Hamburg to Santos 40HC: budget routing via feeder connection for non-time-sensitive shipments."},
+    {"id": "i50", "lane": ["BRSSZ", "DEHAM", "FCL", "40HC"], "text": "Budget routing via feeder connection for non-time-sensitive shipments."},
+    {"id": "i60", "lane": ["DEHAM", "BRSSZ", "FCL", "40DV"], "text": "Nonstop expedited departure on the shortest advertised transit."},
+    {"id": "e10", "lane": ["BRPNG", "NLRTM", "FCL", "20DV"], "text": "Paranagua to Rotterdam 20DV: odor-resistant equipment for bagged industrial minerals."},
+    {"id": "e20", "lane": ["BRPNG", "NLRTM", "FCL", "20DV"], "text": "Paranagua to Rotterdam 20DV: economy transshipment service for resilient general merchandise."},
+    {"id": "e30", "lane": ["BRPNG", "NLRTM", "FCL", "20DV"], "text": "Paranagua to Rotterdam 20DV: reduced transfers and internal securing for vibration-sensitive cargo."},
+    {"id": "e40", "lane": ["BRPNG", "NLRTM", "FCL", "20DV"], "text": "Paranagua to Rotterdam 20DV: food-grade units with liners and desiccants for dry agricultural cargo."},
+    {"id": "e50", "lane": ["NLRTM", "BRPNG", "FCL", "20DV"], "text": "Food-grade units with liners and desiccants for dry agricultural cargo."}
+  ]
+}

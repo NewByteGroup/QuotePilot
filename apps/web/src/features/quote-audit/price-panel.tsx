@@ -1,4 +1,4 @@
-import type { Schemas } from '@/api/client'
+import type { CoreSchemas } from '@/api/client'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -6,7 +6,7 @@ import { formatMoney } from '@/features/inbox/format'
 import { formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-const SOURCE_STYLES: Record<Schemas['PriceSource']['kind'], { chip: string; dot: string }> = {
+const SOURCE_STYLES: Record<CoreSchemas['PriceSource']['kind'], { chip: string; dot: string }> = {
   private_rate: { chip: 'bg-violet-50 text-violet-700', dot: 'bg-violet-500' },
   public_snapshot: { chip: 'bg-amber-50 text-amber-700', dot: 'bg-amber-500' },
 }
@@ -23,7 +23,7 @@ function Dot({ inferred }: { inferred: boolean }) {
   )
 }
 
-function Section({ section }: { section: Schemas['PriceSection'] }) {
+function Section({ section }: { section: CoreSchemas['PriceSection'] }) {
   return (
     <section aria-label={section.title} className="space-y-1.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -65,8 +65,8 @@ function Section({ section }: { section: Schemas['PriceSection'] }) {
 }
 
 type PricePanelProps = {
-  pricing: Schemas['PriceComposition'] | null
-  status: Schemas['QuoteStatus']
+  pricing: CoreSchemas['PriceComposition'] | null
+  status: CoreSchemas['InboxQuoteStatus']
 }
 
 export function PricePanel({ pricing, status }: PricePanelProps) {

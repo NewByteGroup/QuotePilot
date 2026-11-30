@@ -128,7 +128,8 @@ func loadTariffCandidates(ctx context.Context, tx pgx.Tx, in pricing.Input) ([]p
 		SELECT t.id, t.batch_id, t.carrier_or_agent, t.modal::text,
 		       t.origin_locode, t.dest_locode, t.equipment_or_unit,
 		       t.charge_category::text, t.charge_code, t.currency,
-		       t.net_amount, t.min_amount, t.search_description,
+		       t.net_amount, t.min_amount, t.charge_basis::text,
+		       coalesce(t.weight_break,''), t.all_in, t.search_description,
 		       t.valid_from, t.valid_until, t.is_removed, t.created_at,
 		       b.activated_at
 		FROM app.private_tariffs AS t
@@ -159,7 +160,8 @@ func rowToTariffCandidate(row pgx.CollectableRow) (pricing.TariffCandidate, erro
 	err := row.Scan(&c.ID, &c.BatchID, &c.CarrierOrAgent, &c.Modal,
 		&c.OriginLOCODE, &c.DestLOCODE, &c.EquipmentOrUnit,
 		&c.ChargeCategory, &c.ChargeCode, &c.Currency, &c.NetAmount,
-		&minAmount, &c.SearchDescription, &c.ValidFrom, &c.ValidUntil,
+		&minAmount, &c.ChargeBasis, &c.WeightBreak, &c.AllIn,
+		&c.SearchDescription, &c.ValidFrom, &c.ValidUntil,
 		&c.IsRemoved, &c.CreatedAt, &c.BatchActivatedAt)
 	if minAmount.Valid {
 		m := minAmount.Decimal

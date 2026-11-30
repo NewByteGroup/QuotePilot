@@ -101,10 +101,12 @@ func writeTariffs(b *strings.Builder, rows []TariffCandidate) {
 }
 
 func writeTariff(b *strings.Builder, r TariffCandidate) {
-	b.WriteString("{\"batch_activated_at\":")
+	b.WriteString("{\"all_in\":" + strconv.FormatBool(r.AllIn))
+	b.WriteString(",\"batch_activated_at\":")
 	writeTimePtr(b, r.BatchActivatedAt)
 	b.WriteString(",\"batch_id\":" + ju(r.BatchID))
 	b.WriteString(",\"carrier_or_agent\":" + js(r.CarrierOrAgent))
+	b.WriteString(",\"charge_basis\":" + js(string(r.ChargeBasis)))
 	b.WriteString(",\"charge_category\":" + js(string(r.ChargeCategory)))
 	b.WriteString(",\"charge_code\":" + js(r.ChargeCode))
 	b.WriteString(",\"created_at\":" + jt(r.CreatedAt))
@@ -125,6 +127,7 @@ func writeTariffTail(b *strings.Builder, r TariffCandidate) {
 	b.WriteString(",\"search_description\":" + js(r.SearchDescription))
 	b.WriteString(",\"valid_from\":" + jt(r.ValidFrom))
 	b.WriteString(",\"valid_until\":" + jt(r.ValidUntil))
+	b.WriteString(",\"weight_break\":" + js(r.WeightBreak))
 	b.WriteString("}")
 }
 

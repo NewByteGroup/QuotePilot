@@ -6,6 +6,7 @@ import { QueryFallback } from '@/components/panel'
 import { Button } from '@/components/ui/button'
 import { equipmentLabel, formatMoney } from '@/features/inbox/format'
 import { formatDecimal, formatPercent, initials } from '@/lib/format'
+import { CORE_MOCK_ENABLED } from '@/lib/mock-flag'
 import { cn } from '@/lib/utils'
 
 function SummaryRow({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
@@ -23,7 +24,7 @@ export function ApprovalEmailPage() {
   const { quoteId = '' } = useParams()
   const detail = useQuoteDetail(quoteId)
   const session = useSession()
-  const identity = useCompanyIdentity()
+  const identity = useCompanyIdentity(CORE_MOCK_ENABLED)
 
   if (!detail.data) {
     return (
@@ -33,13 +34,17 @@ export function ApprovalEmailPage() {
     )
   }
 
-  const { quote, pricing } = detail.data
+  const { quote, extraction, pricing } = detail.data
   const organizationName = session.data?.organization.name
   const inferredItems =
     pricing?.sections.flatMap((section) => section.items).filter((i) => i.inferred) ?? []
   const auditPath = `/quotes/${quote.id}`
-  const brandColor = identity.data?.primaryColor ?? '#0f172a'
-  const logoUrl = identity.data?.letterheadLogoUrl
+  const brandColor = (CORE_MOCK_ENABLED ? identity.data?.primaryColor : undefined) ?? '#0f172a'
+  const logoUrl = CORE_MOCK_ENABLED ? identity.data?.letterheadLogoUrl : undefined
+  const route = quote.route
+    ? `${quote.route.origin} → ${quote.route.destination}`
+    : 'Rota não identificada'
+  const inferredExtraction = extraction.filter((field) => field.inferred)
 
   return (
     <main className="min-w-0 flex-1 space-y-5 p-6">
@@ -84,10 +89,29 @@ export function ApprovalEmailPage() {
           <div>
             <h2 className="text-xl font-bold">Cotação pronta para sua aprovação</h2>
             <p className="text-muted-foreground text-sm">
-              RFQ #{quote.rfqNumber} · {quote.customerName} · {quote.route.origin} →{' '}
-              {quote.route.destination} ({equipmentLabel(quote.equipment)})
+              RFQ #{quote.rfqNumber} · {quote.customerName} · {route}
+              {quote.equipment ? ` (${equipmentLabel(quote.equipment)})` : ''}
             </p>
           </div>
+
+          {inferredExtraction.length > 0 ? (
+            <div
+              role="note"
+              aria-label="Campos inferidos pelo agente"
+              className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm"
+            >
+              <p className="font-medium text-amber-800">
+                {inferredExtraction.length === 1
+                  ? '1 campo inferido pelo agente'
+                  : `${inferredExtraction.length} campos inferidos pelo agente`}
+              </p>
+              {inferredExtraction.map((field) => (
+                <p key={field.label} className="text-amber-700">
+                  {field.label}: {field.value} — revise antes de enviar.
+                </p>
+              ))}
+            </div>
+          ) : null}
 
           {pricing ? (
             <>
@@ -101,13 +125,19 @@ export function ApprovalEmailPage() {
                   label="Margem líquida"
                   value={`${formatPercent(pricing.marginPercent)} · ${formatMoney(pricing.margin)}`}
                 />
-                <SummaryRow
-                  label="Câmbio aplicado"
-                  value={`${pricing.fx.label} ${formatDecimal(pricing.fx.rate)} (${pricing.fx.referenceLabel} ${formatDecimal(pricing.fx.referenceRate)})`}
-                />
+                {pricing.fx ? (
+                  <SummaryRow
+                    label="Câmbio aplicado"
+                    value={`${pricing.fx.label} ${formatDecimal(pricing.fx.rate)} (${pricing.fx.referenceLabel} ${formatDecimal(pricing.fx.referenceRate)})`}
+                  />
+                ) : null}
                 <SummaryRow
                   label="Validade"
-                  value={`${pricing.validityHours} h · recalcula se o câmbio variar > ${formatPercent(pricing.recalcFxThresholdPercent, 0)}`}
+                  value={
+                    pricing.fx
+                      ? `${pricing.validityHours} h · recalcula se o câmbio variar > ${formatPercent(pricing.recalcFxThresholdPercent, 0)}`
+                      : `${pricing.validityHours} h`
+                  }
                 />
               </dl>
 

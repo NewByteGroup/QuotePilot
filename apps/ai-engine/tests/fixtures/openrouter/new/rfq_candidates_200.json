@@ -1,0 +1,11 @@
+{
+  "model": "anthropic/claude-haiku-5.5",
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "message": {
+        "content": "{\"fields\":[{\"name\":\"modal\",\"value\":\"FCL\",\"exact_quote\":\"Please quote FCL\"},{\"name\":\"origin_locode\",\"value\":\"NLRTM\",\"exact_quote\":\"Rotterdam (NLRTM)\"},{\"name\":\"dest_locode\",\"value\":\"BRSSZ\",\"exact_quote\":\"Santos (BRSSZ)\"},{\"name\":\"cargo_value_amount\",\"value\":\"32500\",\"exact_quote\":\"Cargo value: EUR 32.500,00.\"}]}"
+      }
+    }
+  ]
+}

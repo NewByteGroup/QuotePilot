@@ -1,11 +1,11 @@
 import { FileText } from 'lucide-react'
-import type { Schemas } from '@/api/client'
+import type { CoreSchemas } from '@/api/client'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatReceivedAt } from '@/features/inbox/format'
 import { cn } from '@/lib/utils'
 
-const HIGHLIGHT_STYLES: Record<Schemas['EmailSegment']['highlight'], string> = {
+const HIGHLIGHT_STYLES: Record<CoreSchemas['EmailSegment']['highlight'], string> = {
   none: '',
   extracted: 'rounded bg-violet-50 px-1 py-0.5 text-violet-700',
   inferred: 'rounded bg-orange-50 px-1 py-0.5 text-orange-700',
@@ -20,8 +20,8 @@ function SectionLabel({ children }: { children: string }) {
 }
 
 type EmailPanelProps = {
-  email: Schemas['QuoteEmail']
-  extraction: Schemas['ExtractedField'][]
+  email: CoreSchemas['QuoteEmail']
+  extraction: CoreSchemas['ExtractedField'][]
   now: Date
 }
 

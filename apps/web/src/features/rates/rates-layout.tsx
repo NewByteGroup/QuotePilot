@@ -2,6 +2,7 @@ import { NavLink, Outlet } from 'react-router'
 
 import { useSession } from '@/api/queries'
 import { PageHeader } from '@/components/panel'
+import { MOCK_ENABLED } from '@/lib/mock-flag'
 import { cn } from '@/lib/utils'
 
 export function RatesLayout() {
@@ -15,7 +16,11 @@ export function RatesLayout() {
     <main className="min-w-0 flex-1 space-y-5 p-6">
       <PageHeader
         title="Tarifas & regras"
-        subtitle={`Dados privados da ${session.data?.organization.name ?? '…'} · isolados por RLS (organization_id)`}
+        subtitle={
+          MOCK_ENABLED
+            ? 'Dados simulados de demonstração · não alteram a empresa no Core API'
+            : `Dados privados da ${session.data?.organization.name ?? '…'} · isolados por RLS (organization_id)`
+        }
       />
       <nav aria-label="Seções de tarifas e regras" className="flex gap-6 border-b">
         {tabs.map((tab) => (

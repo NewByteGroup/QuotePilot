@@ -124,8 +124,12 @@ export function loadSession(): Schemas['Session'] {
 let session = loadSession()
 const organizationStates = new Map<string, OrganizationState>()
 
-function current(): OrganizationState {
-  const organization = session.organization
+function demoOrganization(request: Request): Schemas['SessionOrganization'] {
+  const organizationId = request.headers.get('X-Organization-Id')
+  return organizationId ? { ...ORGANIZATIONS[1], id: organizationId } : session.organization
+}
+
+function current(organization: Schemas['SessionOrganization']): OrganizationState {
   let state = organizationStates.get(organization.id)
   if (!state) {
     state = loadOrganizationState(organization)
@@ -134,14 +138,20 @@ function current(): OrganizationState {
   return state
 }
 
-function setPricingRules(next: Schemas['PricingRules']) {
-  current().pricingRules = next
-  saveState(`pricing-rules.${session.organization.id}`, next)
+function setPricingRules(
+  organization: Schemas['SessionOrganization'],
+  next: Schemas['PricingRules'],
+) {
+  current(organization).pricingRules = next
+  saveState(`pricing-rules.${organization.id}`, next)
 }
 
-function setCompanyIdentity(next: Schemas['CompanyIdentity']) {
-  current().companyIdentity = next
-  saveState(`company-identity.${session.organization.id}`, next)
+function setCompanyIdentity(
+  organization: Schemas['SessionOrganization'],
+  next: Schemas['CompanyIdentity'],
+) {
+  current(organization).companyIdentity = next
+  saveState(`company-identity.${organization.id}`, next)
 }
 
 function setSession(next: Schemas['Session']) {
@@ -155,11 +165,12 @@ function organizationQuotes(now: Date): Schemas['InboxQuote'][] {
   return isPrimary(session.organization) ? all : all.filter((_, index) => index % 2 === 1)
 }
 
-function organizationNetRates(now: Date): Schemas['NetRateTablePage'] {
+function organizationNetRates(
+  now: Date,
+  organization: Schemas['SessionOrganization'],
+): Schemas['NetRateTablePage'] {
   const page = buildNetRateTablePage(now)
-  return isPrimary(session.organization)
-    ? page
-    : { items: page.items.slice(0, 3), staleQuoteCount: 0 }
+  return isPrimary(organization) ? page : { items: page.items.slice(0, 3), staleQuoteCount: 0 }
 }
 
 export function resetMockState() {
@@ -169,7 +180,7 @@ export function resetMockState() {
 }
 
 // Contract mock: lets web run without core-api (ADR-001, contracts first).
-export const handlers = [
+const coreWorkflowHandlers = [
   http.get('/v1/session', ({ response }) => response(200).json(session)),
   http.post('/v1/session/organization', async ({ request, response }) => {
     const { organizationId } = await request.json()
@@ -220,26 +231,33 @@ export const handlers = [
     }
     return response(200).json(buildQuoteDetail(quote, session.organization))
   }),
-  http.get('/v1/rates/net-rate-tables', ({ response }) =>
-    response(200).json(organizationNetRates(new Date())),
+]
+
+const remainingHandlers = [
+  http.get('/v1/rates/net-rate-tables', ({ request, response }) =>
+    response(200).json(organizationNetRates(new Date(), demoOrganization(request))),
   ),
-  http.get('/v1/pricing-rules', ({ response }) => response(200).json(current().pricingRules)),
+  http.get('/v1/pricing-rules', ({ request, response }) =>
+    response(200).json(current(demoOrganization(request)).pricingRules),
+  ),
   http.post('/v1/pricing-rules/route-margins', async ({ request, response }) => {
+    const organization = demoOrganization(request)
     const { routes } = await request.json()
-    setPricingRules(addRouteMargins(current().pricingRules, routes))
-    return response(200).json(current().pricingRules)
+    setPricingRules(organization, addRouteMargins(current(organization).pricingRules, routes))
+    return response(200).json(current(organization).pricingRules)
   }),
   http.patch(
     '/v1/pricing-rules/automations/{automationKey}',
     async ({ params, request, response }) => {
+      const organization = demoOrganization(request)
       const { enabled } = await request.json()
-      const { pricingRules } = current()
+      const { pricingRules } = current(organization)
       const automation = pricingRules.automations.find((item) => item.key === params.automationKey)
       if (!automation) {
         return response(404).json({ error: 'not_found', message: 'Automation not found' })
       }
       const updated = { ...automation, enabled }
-      setPricingRules({
+      setPricingRules(organization, {
         ...pricingRules,
         automations: pricingRules.automations.map((item) =>
           item.key === updated.key ? updated : item,
@@ -248,18 +266,20 @@ export const handlers = [
       return response(200).json(updated)
     },
   ),
-  http.get('/v1/organization/identity', ({ response }) =>
-    response(200).json(current().companyIdentity),
+  http.get('/v1/organization/identity', ({ request, response }) =>
+    response(200).json(current(demoOrganization(request)).companyIdentity),
   ),
   http.patch('/v1/organization/identity', async ({ request, response }) => {
-    const result = applyIdentityUpdate(current().companyIdentity, await request.json())
+    const organization = demoOrganization(request)
+    const result = applyIdentityUpdate(current(organization).companyIdentity, await request.json())
     if ('error' in result) {
       return response(400).json({ error: 'bad_request', message: result.error })
     }
-    setCompanyIdentity(result.identity)
-    return response(200).json(current().companyIdentity)
+    setCompanyIdentity(organization, result.identity)
+    return response(200).json(current(organization).companyIdentity)
   }),
   http.put('/v1/organization/identity/letterhead-logo', async ({ request, response }) => {
+    const organization = demoOrganization(request)
     const file = (await request.formData()).get('file')
     if (!file || typeof file === 'string') {
       return response(400).json({ error: 'bad_request', message: 'file is required' })
@@ -270,15 +290,19 @@ export const handlers = [
         message: 'PNG, JPEG or SVG up to 2 MB',
       })
     }
-    setCompanyIdentity({
-      ...current().companyIdentity,
+    setCompanyIdentity(organization, {
+      ...current(organization).companyIdentity,
       letterheadLogoUrl: await fileToDataUrl(file),
     })
-    return response(200).json(current().companyIdentity)
+    return response(200).json(current(organization).companyIdentity)
   }),
-  http.delete('/v1/organization/identity/letterhead-logo', ({ response }) => {
-    setCompanyIdentity({ ...current().companyIdentity, letterheadLogoUrl: null })
-    return response(200).json(current().companyIdentity)
+  http.delete('/v1/organization/identity/letterhead-logo', ({ request, response }) => {
+    const organization = demoOrganization(request)
+    setCompanyIdentity(organization, {
+      ...current(organization).companyIdentity,
+      letterheadLogoUrl: null,
+    })
+    return response(200).json(current(organization).companyIdentity)
   }),
   http.get('/v1/connectors/overview', ({ response }) =>
     response(200).json(buildConnectorOverview(new Date())),
@@ -287,3 +311,15 @@ export const handlers = [
     response(200).json(buildRepairOverview(new Date())),
   ),
 ]
+
+/**
+ * Selects which contract routes MSW owns.
+ *
+ * `true` mounts the whole demo contract. `false` is live-core mode: session,
+ * organization switching, preferences, inbox and quote detail bypass MSW and
+ * reach the configured API, while routes not yet available there remain mocked.
+ * Example: `selectContractHandlers(false)` for a hybrid live-core deployment.
+ */
+export function selectContractHandlers(coreMockEnabled: boolean) {
+  return coreMockEnabled ? [...coreWorkflowHandlers, ...remainingHandlers] : remainingHandlers
+}

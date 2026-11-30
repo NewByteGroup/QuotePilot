@@ -66,6 +66,7 @@ func tariffRow(id, batch uuid.UUID, carrier string, cat ChargeCategory, code, cc
 		ChargeCode:        code,
 		Currency:          ccy,
 		NetAmount:         d(net),
+		ChargeBasis:       BasisPerProcess,
 		SearchDescription: carrier + " " + code,
 		ValidFrom:         day(2026, 1, 1),
 		ValidUntil:        day(2026, 12, 31),

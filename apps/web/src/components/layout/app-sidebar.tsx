@@ -5,6 +5,7 @@ import { NavLink, useLocation } from 'react-router'
 import { useLogout } from '@/api/auth'
 import type { Schemas } from '@/api/client'
 import { initials } from '@/lib/format'
+import { CORE_MOCK_ENABLED } from '@/lib/mock-flag'
 import { cn } from '@/lib/utils'
 
 import { OrganizationMenu } from './organization-menu'
@@ -159,14 +160,16 @@ export function SidebarContent({
               {`${user.organizationCount} empresas`}
             </span>
           </span>
-          <button
-            type="button"
-            aria-label="Configurações"
-            onClick={() => setSettingsOpen(true)}
-            className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-md p-1.5 transition-colors"
-          >
-            <Settings className="size-4" />
-          </button>
+          {CORE_MOCK_ENABLED ? (
+            <button
+              type="button"
+              aria-label="Configurações"
+              onClick={() => setSettingsOpen(true)}
+              className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-md p-1.5 transition-colors"
+            >
+              <Settings className="size-4" />
+            </button>
+          ) : null}
           <button
             type="button"
             aria-label="Sair"
@@ -176,7 +179,9 @@ export function SidebarContent({
           >
             <LogOut className="size-4" />
           </button>
-          <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} user={user} />
+          {CORE_MOCK_ENABLED ? (
+            <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} user={user} />
+          ) : null}
         </div>
       ) : null}
     </>
