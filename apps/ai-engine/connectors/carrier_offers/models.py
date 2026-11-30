@@ -122,8 +122,13 @@ class OfferCharge(_CarrierModel):
 
 
 class CarrierOffer(_CarrierModel):
-    """One carrier offer with charge lines and an absolute UTC expiry."""
+    """One carrier offer with charge lines and an absolute UTC expiry.
 
+    ``amount_basis`` is required on the new wire: amounts are per
+    requested container and Core extends them by quantity exactly once.
+    """
+
+    amount_basis: Literal["PER_CONTAINER"]
     carrier: Annotated[str, Field(min_length=1, pattern=r"\S")]
     charges: Annotated[tuple[OfferCharge, ...], Field(min_length=1, max_length=50)]
     expires_at: AwareDatetime
