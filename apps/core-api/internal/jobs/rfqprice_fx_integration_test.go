@@ -7,6 +7,7 @@ package jobs_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,10 +18,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/fx"
+	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/pricing"
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/tenantdb"
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/testenv"
 )
@@ -171,6 +174,16 @@ func TestRfqPriceUSDCompletesWithPTAX(t *testing.T) {
 	assert.Equal(t, "378.00", lines[0].CostBRL)
 	assert.Contains(t, string(quotes[0].PricingResult), `"source": "PTAX"`,
 		"the applied rate is recorded on the quote for the audit view")
+	var out pricing.Output
+	require.NoError(t, json.Unmarshal(quotes[0].PricingResult, &out))
+	require.NotNil(t, out.USDDisplay)
+	require.Len(t, out.USDDisplay.SellLines, 1)
+	assert.True(t, out.USDDisplay.SellLines[0].Equal(decimal.RequireFromString("70")),
+		"the persisted USD view uses the payable line's original USD sell")
+	require.NotEmpty(t, out.FXApplied)
+	assert.Equal(t, pricing.FXSourcePTAX, out.FXApplied[0].Source)
+	assert.Equal(t, "USD", out.FXApplied[0].Currency)
+	assert.True(t, out.FXApplied[0].Rate.Equal(decimal.RequireFromString("5.400000")))
 }
 
 // TestRfqPriceFetchFailureParksHonestly: a dead BCB warns and the job

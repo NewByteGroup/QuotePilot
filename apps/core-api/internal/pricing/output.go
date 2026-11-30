@@ -26,6 +26,7 @@ type Output struct {
 	Assumptions   []Assumption    `json:"assumptions"`
 	FXApplied     []FXApplied     `json:"fx_applied"`
 	InputsHash    string          `json:"inputs_hash"`
+	USDDisplay    *USDDisplay     `json:"usd_display,omitempty"`
 }
 
 // Line is one auditable quote line: its payload group, source pin,

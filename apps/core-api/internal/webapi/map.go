@@ -88,6 +88,10 @@ func itemFromExtraction(item *authapi.InboxQuote, r inboxRow) error {
 	return nil
 }
 
+func usdMoney(amount decimal.Decimal) authapi.Money {
+	return authapi.Money{Amount: amount.StringFixed(2), Currency: "USD"}
+}
+
 // itemFromPricing fills estimatedTotal off the latest version's pinned
 // output — the same sellTotal proposalTotal uses on the detail route, so
 // the list figure and the audit figure can never disagree.
@@ -98,6 +102,10 @@ func itemFromPricing(item *authapi.InboxQuote, r inboxRow) error {
 	out, err := decodePricing(r.pricingJSON)
 	if err != nil {
 		return fmt.Errorf("webapi: pricing on rfq %s: %w", r.id, err)
+	}
+	if display := out.QuoteUSDDisplay(); display != nil {
+		total := usdMoney(display.ProposalTotal)
+		item.UsdTotal = &total
 	}
 	total, currency, ok := sellTotal(out.Groups)
 	if !ok {

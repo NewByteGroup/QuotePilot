@@ -14,6 +14,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 
+	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/fx"
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/pricing"
 )
 
@@ -218,4 +220,13 @@ func latestRate(rates []pricing.FXRate, source, currency string, maxDate time.Ti
 		}
 	}
 	return best, found
+}
+
+func loadUSDDisplay(ctx context.Context, tx pgx.Tx, pricedAt time.Time, lines []pricing.Line) (*pricing.USDDisplay, error) {
+	currencies := pricing.USDDisplayCurrencies(lines)
+	rates, err := fx.LoadRates(ctx, tx, currencies, pricedAt.AddDate(0, 0, -fxWindowDays))
+	if err != nil {
+		return nil, fmt.Errorf("jobs: rfq_price: USD display rates: %w", err)
+	}
+	return pricing.BuildUSDDisplay(lines, rates, pricedAt), nil
 }
