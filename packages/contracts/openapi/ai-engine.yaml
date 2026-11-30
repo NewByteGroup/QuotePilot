@@ -223,12 +223,12 @@ paths:
                   oneOf:
                     - type: object
                       properties:
-                        lines: { type: array, minItems: 1 }
-                        commercial_groups: { type: array, minItems: 1 }
+                        lines: { type: array, items: {}, minItems: 1 }
+                        commercial_groups: { type: array, items: {}, minItems: 1 }
                     - type: object
                       properties:
-                        lines: { type: array, maxItems: 0 }
-                        commercial_groups: { type: array, maxItems: 0 }
+                        lines: { type: array, items: {}, maxItems: 0 }
+                        commercial_groups: { type: array, items: {}, maxItems: 0 }
                         total_brl:
                           oneOf:
                             - type: number
