@@ -32,14 +32,21 @@ type detailRow struct {
 
 // quoteRow is the latest version's audit slice: its id — the approve
 // path's parameter — the margin triplet the composition reports and the
-// pinned engine output the sections/fx come from.
+// pinned engine output the sections/fx come from. version, status,
+// approvedAt, sentMessageID and pdfKey feed the approval block (issue
+// #120): the version handle, the readiness decision and the send state.
 type quoteRow struct {
-	id           uuid.UUID
-	targetMargin decimal.Decimal
-	totalCost    decimal.Decimal
-	finalPrice   decimal.Decimal
-	overallConf  decimal.Decimal
-	pricingJSON  []byte
+	id            uuid.UUID
+	version       int
+	status        string
+	approvedAt    *time.Time
+	sentMessageID *string
+	pdfKey        *string
+	targetMargin  decimal.Decimal
+	totalCost     decimal.Decimal
+	finalPrice    decimal.Decimal
+	overallConf   decimal.Decimal
+	pricingJSON   []byte
 }
 
 // recalcFxThresholdPercent is a display placeholder until the pricing
@@ -94,7 +101,14 @@ func (e *Endpoints) quoteDetail(ctx context.Context, tx pgx.Tx, rfqID uuid.UUID)
 	}
 	var pricingOut pricing.Output
 	pricingFound := false
-	if hasQuote && len(quote.pricingJSON) > 0 {
+	if hasQuote {
+		// A versioned quote always carries its output envelope — a NULL
+		// blob is contract drift (approve.go's negativeMargin rules the
+		// same), so it errors rather than quietly reporting null pricing
+		// and an unverifiable margin.
+		if len(quote.pricingJSON) == 0 {
+			return authapi.QuoteDetail{}, false, fmt.Errorf("webapi: detail: pricing_result_json on %s is NULL", rfqID)
+		}
 		pricingOut, err = decodePricing(quote.pricingJSON)
 		if err != nil {
 			return authapi.QuoteDetail{}, false, fmt.Errorf("webapi: detail: pricing on %s: %w", rfqID, err)
@@ -102,6 +116,9 @@ func (e *Endpoints) quoteDetail(ctx context.Context, tx pgx.Tx, rfqID uuid.UUID)
 		pricingFound = true
 	}
 	d := authapi.QuoteDetail{}
+	if d.Approval, err = approvalFor(ctx, tx, rfq, quote, hasQuote, pricingOut); err != nil {
+		return authapi.QuoteDetail{}, false, err
+	}
 	if d.Quote, err = mapDetailQuote(rfq, quote, e.now()); err != nil {
 		return authapi.QuoteDetail{}, false, err
 	}
@@ -146,16 +163,19 @@ func loadDetailRfq(ctx context.Context, tx pgx.Tx, rfqID uuid.UUID) (detailRow, 
 
 // loadLatestQuote reads the newest version — the one the audit displays;
 // SUPERSEDED predecessors stay reproducible history, not the current
-// answer. found=false means the RFQ is still pre-pricing.
+// answer. found=false means the RFQ is still pre-pricing. The approval
+// columns ride the same row: no second read for the action block.
 func loadLatestQuote(ctx context.Context, tx pgx.Tx, rfqID uuid.UUID) (quoteRow, bool, error) {
 	var q quoteRow
 	err := tx.QueryRow(ctx, `
-		SELECT id, target_margin, total_cost_brl, final_price_brl,
+		SELECT id, version, status::text, approved_at, sent_outbound_message_id,
+		       pdf_storage_key, target_margin, total_cost_brl, final_price_brl,
 		       overall_confidence, pricing_result_json
 		FROM app.quotes
 		WHERE rfq_id = $1
 		ORDER BY version DESC LIMIT 1`, rfqID).
-		Scan(&q.id, &q.targetMargin, &q.totalCost, &q.finalPrice, &q.overallConf, &q.pricingJSON)
+		Scan(&q.id, &q.version, &q.status, &q.approvedAt, &q.sentMessageID,
+			&q.pdfKey, &q.targetMargin, &q.totalCost, &q.finalPrice, &q.overallConf, &q.pricingJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return quoteRow{}, false, nil
 	}
