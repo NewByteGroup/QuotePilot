@@ -63,6 +63,20 @@ def _usable_offer() -> dict[str, Any]:
     return item
 
 
+def _pricing_row(item: dict[str, Any]) -> dict[str, Any]:
+    """The single equipment pricing row of a mutated fixture offer."""
+    row = item["quoteLine"]["surcharges"]["matchingSurchargesPerEquipmentTypes"][0]
+    assert isinstance(row, dict)
+    return row
+
+
+def _cargo_surcharge(item: dict[str, Any], index: int) -> dict[str, Any]:
+    """One cargo surcharge dict of a mutated fixture offer."""
+    surcharge = _pricing_row(item)["matchingCargoSurcharges"][index]
+    assert isinstance(surcharge, dict)
+    return surcharge
+
+
 def test_original_fixture_normalizes_to_no_offer() -> None:
     response = normalize_spot_result(_result(_raw_items()), _request(), now=NOW)
     assert response == CarrierOfferSearchResponse(offer=None, offer_reference=None)
@@ -81,12 +95,99 @@ def test_exact_offer_maps_deterministic_charges() -> None:
         (charge.category, charge.code, str(charge.amount), charge.currency)
         for charge in response.offer.charges
     ]
+    # The origin-marked THC maps to the payable origin side; the
+    # included-in-basic BAF is never emitted or summed.
     assert charges == [
         ("OCEAN_FREIGHT", "OCEAN", "1950", "USD"),
-        ("TERMINAL", "THC20", "380.11", "USD"),
+        ("ORIGIN_CHARGE", "THC20", "380.11", "USD"),
     ]
     for charge in response.offer.charges:
         assert charge.equipment_or_unit == "40GP"
+
+
+def test_all_in_equal_basic_with_only_included_charges_is_usable() -> None:
+    item = _usable_offer()
+    _pricing_row(item)["allInRate"] = Decimal("1950")
+    _cargo_surcharge(item, 1)["includedInBasicFreight"] = True
+    response = normalize_spot_result(_result([item]), _request(), now=NOW)
+    assert response.offer is not None
+    charges = [
+        (charge.category, charge.code, str(charge.amount))
+        for charge in response.offer.charges
+    ]
+    assert charges == [("OCEAN_FREIGHT", "OCEAN", "1950")]
+
+
+def test_all_in_equal_basic_without_itemized_charges_is_usable() -> None:
+    item = _usable_offer()
+    row = _pricing_row(item)
+    row["allInRate"] = Decimal("1950")
+    del row["matchingCargoSurcharges"]
+    response = normalize_spot_result(_result([item]), _request(), now=NOW)
+    assert response.offer is not None
+    assert [charge.code for charge in response.offer.charges] == ["OCEAN"]
+
+
+def test_destination_named_thc_maps_destination_charge() -> None:
+    item = _usable_offer()
+    _cargo_surcharge(item, 1)["charge"]["name"] = "TERMINAL HANDLING DESTINATION"
+    response = normalize_spot_result(_result([item]), _request(), now=NOW)
+    assert response.offer is not None
+    charges = [(c.category, c.code) for c in response.offer.charges]
+    assert charges == [
+        ("OCEAN_FREIGHT", "OCEAN"),
+        ("DESTINATION_CHARGE", "THC20"),
+    ]
+
+
+def test_unknown_charge_code_maps_other_preserving_raw_code() -> None:
+    item = _usable_offer()
+    _cargo_surcharge(item, 1)["charge"]["code"] = "ZZZ99"
+    response = normalize_spot_result(_result([item]), _request(), now=NOW)
+    assert response.offer is not None
+    # allInRate 2330.11 still reconciles: the amount is unchanged.
+    charges = [(c.category, c.code, str(c.amount)) for c in response.offer.charges]
+    assert charges == [
+        ("OCEAN_FREIGHT", "OCEAN", "1950"),
+        ("OTHER", "ZZZ99", "380.11"),
+    ]
+
+
+def test_non_included_baf_maps_surcharge() -> None:
+    item = _usable_offer()
+    row = _pricing_row(item)
+    _cargo_surcharge(item, 0)["includedInBasicFreight"] = False
+    row["allInRate"] = Decimal("2350.10")  # 1950 + 19.99 + 380.11
+    response = normalize_spot_result(_result([item]), _request(), now=NOW)
+    assert response.offer is not None
+    charges = [(c.category, c.code, str(c.amount)) for c in response.offer.charges]
+    assert charges == [
+        ("OCEAN_FREIGHT", "OCEAN", "1950"),
+        ("SURCHARGE", "BAF03", "19.99"),
+        ("ORIGIN_CHARGE", "THC20", "380.11"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("Terminal handling charge", id="no_side_marker"),
+        pytest.param(
+            "Terminal handling origin and destination",
+            id="both_side_markers",
+        ),
+        pytest.param(None, id="missing_name"),
+    ],
+)
+def test_ambiguous_thc_normalizes_to_no_offer(name: str | None) -> None:
+    item = _usable_offer()
+    charge = _cargo_surcharge(item, 1)["charge"]
+    if name is None:
+        del charge["name"]
+    else:
+        charge["name"] = name
+    response = normalize_spot_result(_result([item]), _request(), now=NOW)
+    assert response == CarrierOfferSearchResponse(offer=None, offer_reference=None)
 
 
 @pytest.mark.parametrize(
@@ -149,6 +250,45 @@ def test_exact_offer_maps_deterministic_charges() -> None:
             id="missing_basic_rate",
         ),
         pytest.param(
+            lambda item: _pricing_row(item).__setitem__(
+                "allInRate", Decimal("2330.12")
+            ),
+            id="all_in_above_itemized_total",
+        ),
+        pytest.param(
+            lambda item: _pricing_row(item).__setitem__(
+                "allInRate", Decimal("2330.10")
+            ),
+            id="all_in_below_itemized_total",
+        ),
+        pytest.param(
+            lambda item: _pricing_row(item).__delitem__("allInRate"),
+            id="missing_all_in_rate",
+        ),
+        pytest.param(
+            lambda item: _pricing_row(item).__setitem__("allInRate", None),
+            id="null_all_in_rate",
+        ),
+        # Nonfinite allInRate cannot reach the normalizer: the pydantic
+        # Decimal boundary rejects NaN/Infinity before this code runs —
+        # the is_finite check stays as defense-in-depth.
+        pytest.param(
+            lambda item: _pricing_row(item).__setitem__("allInRate", 0),
+            id="zero_all_in_rate",
+        ),
+        pytest.param(
+            lambda item: _pricing_row(item).__setitem__(
+                "allInRate", Decimal("-2330.11")
+            ),
+            id="negative_all_in_rate",
+        ),
+        pytest.param(
+            lambda item: _cargo_surcharge(item, 1)["chargeCurrency"].__setitem__(
+                "code", "EUR"
+            ),
+            id="foreign_currency_surcharge",
+        ),
+        pytest.param(
             lambda item: item["quoteLine"]["surcharges"][
                 "matchingSurchargesPerEquipmentTypes"
             ][0]["matchingCargoSurcharges"][1].__setitem__("amount", None),
@@ -184,6 +324,16 @@ def test_unusable_offers_normalize_to_no_offer(
     mutate(item)
     response = normalize_spot_result(_result([item]), _request(), now=NOW)
     assert response == CarrierOfferSearchResponse(offer=None, offer_reference=None)
+
+
+def test_nonfinite_all_in_rate_rejected_at_model_boundary() -> None:
+    # The pydantic Decimal boundary refuses NaN/Infinity, so a nonfinite
+    # all-in can never reach the normalizer; ``_row_rates`` keeps its
+    # is_finite check only as defense-in-depth.
+    item = _usable_offer()
+    _pricing_row(item)["allInRate"] = Decimal("Infinity")
+    with pytest.raises(ValidationError):
+        _result([item])
 
 
 def test_message_only_result_normalizes_to_no_offer() -> None:

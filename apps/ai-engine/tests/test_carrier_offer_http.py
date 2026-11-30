@@ -15,6 +15,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fastapi import FastAPI
 
 from connectors.carrier_offers import (
     CarrierOfferProvider,
@@ -78,6 +79,23 @@ def search_request() -> dict[str, object]:
     }
 
 
+def _asgi_client(app: FastAPI) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://ai-engine.test",
+    )
+
+
+async def _dispatch_search_post(
+    gateway: httpx.AsyncClient,
+    body: bytes | dict[str, object],
+    headers: httpx.Headers | dict[str, str],
+) -> httpx.Response:
+    if isinstance(body, bytes):
+        return await gateway.post(PATH, content=body, headers=headers)
+    return await gateway.post(PATH, json=body, headers=headers)
+
+
 def post_search(
     body: bytes | dict[str, object],
     *,
@@ -91,23 +109,11 @@ def post_search(
         previous_service_token=previous,
         carrier_offer_provider=provider,
     )
-    transport = httpx.ASGITransport(app=app)
+    resolved_headers = headers if headers is not None else HEADER
 
     async def call() -> httpx.Response:
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://ai-engine.test"
-        ) as gateway:
-            if isinstance(body, bytes):
-                return await gateway.post(
-                    PATH,
-                    content=body,
-                    headers=headers if headers is not None else HEADER,
-                )
-            return await gateway.post(
-                PATH,
-                json=body,
-                headers=headers if headers is not None else HEADER,
-            )
+        async with _asgi_client(app) as gateway:
+            return await _dispatch_search_post(gateway, body, resolved_headers)
 
     return asyncio.run(call())
 

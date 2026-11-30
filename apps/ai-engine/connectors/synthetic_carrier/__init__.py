@@ -1,12 +1,14 @@
 """Deterministic offline synthetic carrier connector.
 
-The response models are the shared ``connectors.carrier_offers``
-decimal-string wire shapes ratified in #73; the request is narrowed to this
-provider's fixed catalog. This package performs no HTTP, database,
-credential, environment, or live-carrier access — it is offline test data
-only and must never be wired as a LIVE fallback.
+The public surface is the shared ``connectors.carrier_offers`` provider
+protocol and decimal-string wire response shapes ratified in #73, the
+connector-local narrowed request, the deterministic provider, and its lane
+error. This package performs no HTTP, database, credential, environment, or
+live-carrier access — it is offline test data only and must never be wired
+as a LIVE fallback.
 """
 
+from connectors.carrier_offers import CarrierOfferProvider
 from connectors.synthetic_carrier.models import (
     CarrierOffer,
     CarrierOfferSearchRequest,
@@ -14,7 +16,6 @@ from connectors.synthetic_carrier.models import (
     OfferCharge,
 )
 from connectors.synthetic_carrier.provider import (
-    CarrierOfferProvider,
     SyntheticCarrierProvider,
     UnsupportedLaneError,
 )

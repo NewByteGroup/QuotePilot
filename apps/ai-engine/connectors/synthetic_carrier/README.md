@@ -5,11 +5,17 @@ carrier connector seam before live carrier adapters are wired. It is **not** a
 live integration and does not perform HTTP, database, storage, credential, or
 environment access.
 
-The response shape is shared: `connectors.carrier_offers` mirrors the
-`/v1/carrier-offers/search` contract ratified in #73 — positive plain
-decimal-string `amount` values and carrier-owned validity, with Core owning
-LIVE/MIRROR labeling. This module narrows the shared request to the
-provider's fixed equipment catalog, quantity cap and `ready_date` bound.
+Request and response use the shared `connectors.carrier_offers` wire models,
+which mirror `POST /v1/carrier-offers/search` in
+`packages/contracts/openapi/ai-engine.yaml` (#73). The provider accepts the
+shared wire request and narrows it to its fixed catalog (equipment tokens,
+quantity 1-1000, a bounded `ready_date`) before any catalog lookup; wire
+values outside the catalog fail validation during `search` rather than
+reaching a lookup.
+
+Money on the wire is a decimal string: `amount` serializes as a positive
+plain decimal string and JSON numbers are rejected at the model boundary.
+Core owns LIVE/MIRROR source labeling.
 
 **Offline only — never a LIVE fallback.** This provider fabricates
 deterministic answers from literal catalogs; wiring it behind the S3a route
@@ -42,6 +48,10 @@ request = CarrierOfferSearchRequest.model_validate(
 )
 response = await provider.search(request)
 ```
+
+The exported `CarrierOfferSearchRequest` is the catalog-narrowed model; the
+shared `connectors.carrier_offers.CarrierOfferSearchRequest` is equally
+accepted and is revalidated to the same bounds inside `search`.
 
 Supported lanes cross Brazil exactly once (for example `DEHAM -> BRSSZ` or
 `BRSSZ -> DEHAM`). Unsupported lanes raise `UnsupportedLaneError`.

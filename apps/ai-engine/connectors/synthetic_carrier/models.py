@@ -43,6 +43,10 @@ EquipmentCode = Literal["20DV", "20GP", "22G1", "40DV", "40GP", "42G1", "40HC", 
 class CarrierOfferSearchRequest(WireRequest):
     """Shared request narrowed to the synthetic provider's fixed catalog.
 
+    The provider revalidates every wire request through this model before
+    catalog use; direct construction keeps the same ``ValidationError``
+    behavior.
+
     Example:
         ``CarrierOfferSearchRequest.model_validate({"correlation_id": ..., ...})``
     """

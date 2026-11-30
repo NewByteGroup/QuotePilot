@@ -112,7 +112,7 @@
         "matchingSurchargesPerEquipmentTypes": [
           {
             "equipmentGroupIsoCode": "40GP",
-            "allInRate": 2350,
+            "allInRate": 2330.11,
             "basicOceanFreightRate": 1950,
             "currency": { "code": "USD", "name": "US Dollar" },
             "matchingCargoSurcharges": [
