@@ -239,10 +239,10 @@ function emailDomainFor(customerName: string): string {
   return `${slug}.com.br`
 }
 
-function deterministicVersionId(quote: Schemas['InboxQuote']): string {
-  const rfqSuffix = String(quote.rfqNumber).padStart(12, '0')
-  const candidate = `11111111-2222-4333-8444-${rfqSuffix}`
-  return candidate === quote.id ? `22222222-3333-4444-8555-${rfqSuffix}` : candidate
+function derivedVersionId(quote: Schemas['InboxQuote']): string {
+  const suffix = String(quote.rfqNumber).padStart(12, '0')
+  const candidate = `a1b2c3d4-e5f6-4a7b-8c9d-${suffix}`
+  return candidate === quote.id ? `b2c3d4e5-f6a7-4b8c-9d0e-${suffix}` : candidate
 }
 
 // The approval block mirrors what the real detail endpoint derives:
@@ -251,11 +251,10 @@ function deterministicVersionId(quote: Schemas['InboxQuote']): string {
 function approvalFor(quote: Schemas['InboxQuote']): Schemas['QuoteApproval'] {
   const sent = quote.status === 'sent'
   const approvable = quote.status === 'ready_to_send'
-  const versionId =
-    quote.quoteVersionId ?? (approvable || sent ? deterministicVersionId(quote) : null)
+  const hasVersion = Boolean(quote.quoteVersionId) || approvable || sent
   return {
-    quoteVersionId: versionId,
-    version: versionId ? 1 : null,
+    quoteVersionId: quote.quoteVersionId ?? (hasVersion ? derivedVersionId(quote) : null),
+    version: hasVersion ? 1 : null,
     readiness: sent
       ? { ready: false, reason: 'already_approved' }
       : approvable

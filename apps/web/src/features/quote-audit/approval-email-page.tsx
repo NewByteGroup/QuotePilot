@@ -9,6 +9,8 @@ import { formatDecimal, formatPercent, formatPriceLabel, initials } from '@/lib/
 import { CORE_MOCK_ENABLED } from '@/lib/mock-flag'
 import { cn } from '@/lib/utils'
 
+import { QuoteApproveAction } from './quote-approve-action'
+
 function SummaryRow({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
     <div className="flex items-center justify-between gap-4 px-4 py-3">
@@ -34,7 +36,7 @@ export function ApprovalEmailPage() {
     )
   }
 
-  const { quote, extraction, pricing } = detail.data
+  const { quote, extraction, pricing, approval } = detail.data
   const display = pricing?.usdDisplay
   const organizationName = session.data?.organization.name
   const inferredItems =
@@ -162,26 +164,23 @@ export function ApprovalEmailPage() {
                 </div>
               ) : null}
 
-              <div className="flex gap-2">
-                <Button
-                  className="flex-1 text-white hover:opacity-90"
-                  style={{ backgroundColor: brandColor }}
-                  disabled
-                >
-                  Aprovar e enviar ao cliente
-                </Button>
-                <Button variant="outline" asChild>
-                  <Link to={auditPath}>Ver memória de cálculo</Link>
-                </Button>
-              </div>
-              <p className="text-muted-foreground text-center text-xs">
-                Esta é uma prévia. O envio pela interface ainda não está disponível.
-              </p>
+              <QuoteApproveAction
+                rfqId={quote.id}
+                approval={approval}
+                buttonLabel="Aprovar e enviar ao cliente"
+                buttonClassName="flex-1 text-white hover:opacity-90"
+                buttonStyle={{ backgroundColor: brandColor }}
+                actionsContainerClassName="flex gap-2"
+                trailingActions={
+                  <Button variant="outline" asChild>
+                    <Link to={auditPath}>Ver memória de cálculo</Link>
+                  </Button>
+                }
+              />
             </>
           ) : (
             <p className="text-muted-foreground text-sm">
-              Cotação em processamento. A composição do preço aparece aqui quando estiver pronta. O
-              envio pela interface ainda não está disponível.
+              Cotação em processamento. A composição do preço aparece aqui quando estiver pronta.
             </p>
           )}
         </div>

@@ -8,6 +8,7 @@ import { formatMoney } from '@/features/inbox/format'
 import { formatDecimal, formatPriceLabel } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import { QuoteApproveAction } from './quote-approve-action'
 import { QuoteRejectAction } from './quote-reject-action'
 
 const SOURCE_STYLES: Record<CoreSchemas['PriceSource']['kind'], { chip: string; dot: string }> = {
@@ -122,11 +123,10 @@ function USDQuoteTotals({ display }: { display: CoreSchemas['UsdDisplay'] }) {
 type PricePanelProps = {
   rfqId: string
   pricing: CoreSchemas['PriceComposition'] | null
-  status: CoreSchemas['InboxQuoteStatus']
   approval: CoreSchemas['QuoteApproval']
 }
 
-export function PricePanel({ rfqId, pricing, status, approval }: PricePanelProps) {
+export function PricePanel({ rfqId, pricing, approval }: PricePanelProps) {
   const [showOriginal, setShowOriginal] = useState(false)
   const display = pricing?.usdDisplay
   const hasInferred = pricing?.sections.some((section) => section.items.some((i) => i.inferred))
@@ -179,20 +179,24 @@ export function PricePanel({ rfqId, pricing, status, approval }: PricePanelProps
             </div>
           </CardContent>
 
-          <div className="space-y-3 border-t p-4">
-            <div className="flex flex-wrap justify-end gap-2">
-              <QuoteRejectAction rfqId={rfqId} approval={approval} />
-              <Button variant="outline" disabled>
-                Editar valores
-              </Button>
-              <Button disabled>{status === 'sent' ? 'Enviado' : 'Aprovar e enviar'}</Button>
-            </div>
-            <p className="text-muted-foreground text-xs">
-              Editar valores ainda não está disponível.{' '}
-              {status === 'sent'
-                ? 'Cotação enviada ao cliente.'
-                : 'A aprovação e o envio pela interface estão indisponíveis.'}
-            </p>
+          <div className="border-t p-4">
+            <QuoteApproveAction
+              rfqId={rfqId}
+              approval={approval}
+              leadingActions={
+                <>
+                  <QuoteRejectAction rfqId={rfqId} approval={approval} />
+                  <Button type="button" variant="outline" disabled>
+                    Editar valores
+                  </Button>
+                </>
+              }
+              footerNote={
+                <p className="text-muted-foreground text-xs">
+                  Editar valores ainda não está disponível (#116).
+                </p>
+              }
+            />
           </div>
         </>
       ) : (
