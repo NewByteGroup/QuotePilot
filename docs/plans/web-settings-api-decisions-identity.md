@@ -73,14 +73,16 @@ app.set_organization_letterhead_logo(p_data_url text) RETURNS void
 -- NULL clears branding.letterhead_logo_url (DELETE path)
 ```
 
-Until that migration lands, a write answers pg 42883 wrapped as
-`webapi: identity: update organization identity: ...` through the
-uniform 500 — identical to what the stubs already produced, and the
-gated integration tests (`requireOrgWriter` in
-`identity_internal_test.go`) turn into live round-trip proofs the
-moment it does. Naming/shape is a proposal — the Go call sites are the
-only place to adjust if Pedro prefers a different contract (e.g. one
-jsonb patch function, or audit-log emission inside the function).
+Shipped as migration `0022_org_identity_writers.sql` (this branch):
+both functions match the accessor convention — SECURITY DEFINER, GUC
+scope, `search_path = pg_catalog, pg_temp` (the post-0012 lint), REVOKE
+PUBLIC + GRANT qp_app. `schema_lint_test.go`'s tenantFunctions list and
+`infra/postgres/checks/platform-functions.sql` gained the signatures in
+the same change. The previously-gated integration tests
+(`TestUpdateOrganizationIdentityIntegration`,
+`TestSetLetterheadLogoIntegration`) pass against real Postgres. Naming/
+shape stays reviewable — alternatives: one jsonb patch function, or
+audit-log emission inside the function.
 
 ## 5. Blocker — routes not mounted (cmd/server, out of scope)
 
