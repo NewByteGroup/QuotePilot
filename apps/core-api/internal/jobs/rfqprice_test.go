@@ -136,7 +136,8 @@ func seedPriceRule(t *testing.T, db *tenantdb.DB, org uuid.UUID, modal, origin, 
 }
 
 // tariffSeed is one private_tariffs row behind an ACTIVE batch (the
-// engine never sees unactivated candidates).
+// engine never sees unactivated candidates). An empty Basis keeps the
+// column default PER_PROCESS (0019).
 type tariffSeed struct {
 	Modal      string
 	Origin     string
@@ -144,6 +145,7 @@ type tariffSeed struct {
 	Equipment  string
 	Category   string
 	Code       string
+	Basis      string
 	Currency   string
 	Amount     string
 	ValidFrom  string
@@ -152,6 +154,10 @@ type tariffSeed struct {
 
 func seedTariff(t *testing.T, db *tenantdb.DB, org uuid.UUID, s tariffSeed) uuid.UUID {
 	t.Helper()
+	var basis any
+	if s.Basis != "" {
+		basis = s.Basis
+	}
 	var batch, id uuid.UUID
 	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx,
@@ -162,12 +168,13 @@ func seedTariff(t *testing.T, db *tenantdb.DB, org uuid.UUID, s tariffSeed) uuid
 		return tx.QueryRow(ctx, `
 			INSERT INTO app.private_tariffs
 				(organization_id, batch_id, carrier_or_agent, modal, origin_locode, dest_locode,
-				 equipment_or_unit, charge_category, charge_code, currency, net_amount,
-				 valid_from, valid_until, search_description)
+				 equipment_or_unit, charge_category, charge_code, charge_basis, currency,
+				 net_amount, valid_from, valid_until, search_description)
 			VALUES ($1,$2,'CARRIER_A',$3::app.freight_modal,$4,$5,$6,$7::app.charge_category,
-			        $8,$9,$10,$11,$12,$13) RETURNING id`,
+			        $8,coalesce($9::app.charge_basis,'PER_PROCESS'),$10,$11,$12,$13,$14)
+			RETURNING id`,
 			org, batch, s.Modal, s.Origin, s.Dest, s.Equipment, s.Category,
-			s.Code, s.Currency, s.Amount, s.ValidFrom, s.ValidUntil, "seed tariff").Scan(&id)
+			s.Code, basis, s.Currency, s.Amount, s.ValidFrom, s.ValidUntil, "seed tariff").Scan(&id)
 	}))
 	return id
 }
@@ -288,6 +295,7 @@ type lineRow struct {
 	CostBRL    string
 	SellBRL    string
 	Confidence string
+	Flags      string
 }
 
 func loadLines(t *testing.T, db *tenantdb.DB, org, quote uuid.UUID) []lineRow {
@@ -297,7 +305,8 @@ func loadLines(t *testing.T, db *tenantdb.DB, org, quote uuid.UUID) []lineRow {
 		rows, err := tx.Query(ctx, `
 			SELECT sort_order, category::text, source_type::text, private_tariff_id,
 			       original_currency, original_amount::text, fx_rate_used::text,
-			       cost_amount_brl::text, sell_amount_brl::text, line_confidence::text
+			       cost_amount_brl::text, sell_amount_brl::text, line_confidence::text,
+			       flags::text
 			FROM app.quote_line_items WHERE quote_id = $1 ORDER BY sort_order`, quote)
 		if err != nil {
 			return err
@@ -306,7 +315,8 @@ func loadLines(t *testing.T, db *tenantdb.DB, org, quote uuid.UUID) []lineRow {
 		for rows.Next() {
 			var l lineRow
 			if err := rows.Scan(&l.SortOrder, &l.Category, &l.SourceType, &l.TariffID,
-				&l.Currency, &l.Amount, &l.FXRate, &l.CostBRL, &l.SellBRL, &l.Confidence); err != nil {
+				&l.Currency, &l.Amount, &l.FXRate, &l.CostBRL, &l.SellBRL, &l.Confidence,
+				&l.Flags); err != nil {
 				return err
 			}
 			out = append(out, l)
@@ -463,6 +473,81 @@ func TestRfqPriceExportParks(t *testing.T) {
 	assert.Equal(t, "MISSING_TARIFF", review)
 	assert.Empty(t, loadQuotes(t, db, org, rfq), "a parked RFQ writes no quote")
 	assert.Equal(t, 1, auditCountFor(t, db, org, rfq, "rfq.parked"))
+}
+
+// TestRfqPriceExportCompletes: a FOB export owes only origin block A —
+// the buyer pays freight — so ORIGIN_CHARGE rows on the BRSSZ->CNSHA
+// route complete the quote end-to-end (spec 2026-11-28 export matrix).
+// The PER_CONTAINER row also proves the 0019 charge_basis machinery
+// against the real schema: 150.00 x 2 containers lands as a 300.00
+// line carrying the PER_CONTAINER:2 audit flag.
+func TestRfqPriceExportCompletes(t *testing.T) {
+	db := testenv.Open(t)
+	org := uuid.New()
+	testenv.SeedOrganization(t, org, "price-export-ok")
+	rig := newPriceRig(t, db)
+	fields := importFields()
+	fields["incoterm"] = "FOB"
+	fields["origin_locode"] = "BRSSZ"
+	fields["dest_locode"] = "CNSHA"
+	rfq := seedPricedRFQ(t, db, org, extractionDoc(fields), "0.9000")
+	seedPriceRule(t, db, org, "ALL", "", "", "0.1800", "")
+	blID := seedTariff(t, db, org, tariffSeed{
+		Modal: "FCL", Origin: "BRSSZ", Dest: "CNSHA", Equipment: "40HC",
+		Category: "ORIGIN_CHARGE", Code: "BL_FEE",
+		Currency: "BRL", Amount: "120.00",
+		ValidFrom: "2026-01-01", ValidUntil: "2026-12-31",
+	})
+	thcID := seedTariff(t, db, org, tariffSeed{
+		Modal: "FCL", Origin: "BRSSZ", Dest: "CNSHA", Equipment: "40HC",
+		Category: "ORIGIN_CHARGE", Code: "THC", Basis: "PER_CONTAINER",
+		Currency: "BRL", Amount: "150.00",
+		ValidFrom: "2026-01-01", ValidUntil: "2026-12-31",
+	})
+
+	require.NoError(t, rig.worker.Work(context.Background(), priceJob(org, uuid.New(), rfq)))
+
+	status, review := rfqState(t, db, org, rfq)
+	assert.Equal(t, "READY", status)
+	assert.Empty(t, review, "a priced RFQ carries no review reason")
+
+	quotes := loadQuotes(t, db, org, rfq)
+	require.Len(t, quotes, 1)
+	q := quotes[0]
+	assert.Equal(t, 1, q.Version)
+	assert.Equal(t, "DRAFT", q.Status)
+	assert.Equal(t, "420.00", q.TotalCost)
+	assert.Equal(t, "0.1800", q.TargetMargin)
+	assert.Equal(t, "420.00", q.FinalPrice, "export block A sells at cost — pass-through")
+	assert.Equal(t, "0.9000", q.Confidence)
+	assert.Contains(t, string(q.PricingResult), `"fallback_reason": null`,
+		"no freight was owed, so no offer fallback could happen")
+
+	// collectGroup sorts charge codes: BL_FEE before THC.
+	lines := loadLines(t, db, org, q.ID)
+	require.Len(t, lines, 2)
+	bl := lines[0]
+	assert.Equal(t, 0, bl.SortOrder)
+	assert.Equal(t, "ORIGIN_CHARGES", bl.Category)
+	assert.Equal(t, "PRIVATE_TARIFF", bl.SourceType)
+	require.NotNil(t, bl.TariffID)
+	assert.Equal(t, blID, *bl.TariffID)
+	assert.Equal(t, "120.00", bl.CostBRL, "PER_PROCESS stays flat")
+	assert.Equal(t, "[]", bl.Flags)
+	thc := lines[1]
+	assert.Equal(t, "ORIGIN_CHARGES", thc.Category)
+	require.NotNil(t, thc.TariffID)
+	assert.Equal(t, thcID, *thc.TariffID)
+	assert.Equal(t, "300.00", thc.CostBRL, "PER_CONTAINER multiplies by quantity 2")
+	assert.Contains(t, thc.Flags, "PER_CONTAINER:2",
+		"the basis multiplier rides the line's audit flags")
+
+	assert.Equal(t, 1, auditCountFor(t, db, org, rfq, "rfq.priced"))
+	assert.Equal(t, 0, auditCountFor(t, db, org, rfq, "rfq.parked"))
+	n := countRows(t, db, org,
+		`SELECT count(*) FROM river.river_job WHERE kind = 'rfq_render' AND queue = 'render'
+		 AND args ->> 'quote_id' = $1`, q.ID.String())
+	assert.Equal(t, 1, n, "the render stage was chained in the same commit")
 }
 
 // TestRfqPriceMissingTariffParks: the required customs group has no rows
