@@ -432,6 +432,17 @@ func TestAssessOffer_OtherChargeMakesOfferUnusable(t *testing.T) {
 	}
 }
 
+func TestAssessOffer_AirFreightChargeMakesOfferUnusable(t *testing.T) {
+	in := freightInput()
+	in.CarrierOffer = testOffer(testUUID4, ts(2026, 11, 20, 0, 0),
+		oceanCharge("2500.00", "40HC"),
+		offerCharge(ChargeAirFreight, "AIR_FREIGHT", "300.00", "USD", "40HC"))
+	v := assessOffer(in, &groups{freight: true})
+	if v.usable != nil || !v.incomplete {
+		t.Fatalf("an air charge inside an FCL offer must fail closed: %+v", v)
+	}
+}
+
 // Only equipment-matching charges poison the offer: a TERMINAL line for
 // a different equipment unit is a no-op, exactly like coverage matching.
 func TestAssessOffer_OtherEquipmentTerminalChargeStaysUsable(t *testing.T) {

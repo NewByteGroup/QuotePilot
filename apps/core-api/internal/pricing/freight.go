@@ -136,15 +136,16 @@ func hasUnconsumableCharges(o *CarrierOffer, in Input) bool {
 
 // unconsumableOfferCharge reports whether one offer charge is
 // equipment-matching and outside every payable pool. OTHER is never
-// consumable — it names no payable category. On import the same holds
-// for TERMINAL and DESTINATION_CHARGE: terminal fees come from public
-// snapshot bands and destination charges belong to the export matrix,
-// so no import pool ever reads those carrier-offer categories.
+// consumable — it names no payable category — and AIR_FREIGHT is never
+// consumable in the FCL offers this gate can use. On import the same
+// holds for TERMINAL and DESTINATION_CHARGE: terminal fees come from
+// public snapshot bands and destination charges belong to the export
+// matrix, so no import pool ever reads those carrier-offer categories.
 func unconsumableOfferCharge(c OfferCharge, in Input) bool {
 	if !equipmentMatches(c.EquipmentOrUnit, in.EquipmentOrUnit) || isPreCarriage(c.Code) {
 		return false
 	}
-	if c.Category == ChargeOther {
+	if c.Category == ChargeOther || c.Category == ChargeAirFreight {
 		return true
 	}
 	if in.Direction != DirectionImport {
