@@ -21,6 +21,9 @@ const ALLOWED_ROLES: ReadonlySet<CoreSchemas['MembershipRole']> = new Set([
   'PRICING_ANALYST',
 ])
 
+const FORBIDDEN_MESSAGE = 'Sem permissão para aprovar esta cotação.'
+const NOT_FOUND_MESSAGE = 'Versão da cotação não encontrada. Recarregue a página e tente novamente.'
+
 const READINESS_REASON_MESSAGES: Record<
   Exclude<CoreSchemas['ApprovalReadinessReason'], 'ok'>,
   string
@@ -40,13 +43,29 @@ const ERROR_CODE_MESSAGES: Partial<Record<CoreSchemas['ErrorCode'], string>> = {
     'Versão desatualizada — a cotação foi recarregada. Revise a versão atual antes de aprovar.',
   negative_margin: 'Margem negativa — ajuste os valores antes de aprovar.',
   quote_not_draft: 'Esta versão não pode mais ser aprovada — a cotação foi recarregada.',
-  forbidden: 'Sem permissão para aprovar esta cotação.',
-  not_found: 'Versão da cotação não encontrada. Recarregue a página e tente novamente.',
+  forbidden: FORBIDDEN_MESSAGE,
+  not_found: NOT_FOUND_MESSAGE,
 }
 
 type SendNotice = {
   text: string
   isError: boolean
+}
+
+const SEND_STATE_NOTICES: Record<Exclude<CoreSchemas['QuoteSendState'], 'none'>, SendNotice> = {
+  queued: {
+    text: 'Aprovada · envio na fila. O e-mail com o PDF está em andamento.',
+    isError: false,
+  },
+  sent: { text: 'Enviado ao cliente.', isError: false },
+  failed: {
+    text: 'Aprovada, mas o envio do e-mail falhou. Verifique o destinatário ou tente reenviar mais tarde.',
+    isError: true,
+  },
+  unknown: {
+    text: 'Aprovada · status de envio não confirmado. Atualize a página para verificar a entrega.',
+    isError: false,
+  },
 }
 
 function isAllowedRole(role: CoreSchemas['MembershipRole'] | null): boolean {
@@ -77,40 +96,56 @@ function sendStateNotice(
   sendState: CoreSchemas['QuoteSendState'],
   justApproved: boolean,
 ): SendNotice | null {
-  if (sendState === 'sent') {
-    return { text: 'Enviado ao cliente.', isError: false }
-  }
-  if (sendState === 'failed') {
-    return {
-      text: 'Aprovada, mas o envio do e-mail falhou. Verifique o destinatário ou tente reenviar mais tarde.',
-      isError: true,
-    }
-  }
-  if (sendState === 'unknown') {
-    return {
-      text: 'Aprovada · status de envio não confirmado. Atualize a página para verificar a entrega.',
-      isError: false,
-    }
-  }
-  if (sendState === 'queued' || justApproved) {
-    return {
-      text: 'Aprovada · envio na fila. O e-mail com o PDF está em andamento.',
-      isError: false,
-    }
-  }
-  return null
+  if (sendState !== 'none') return SEND_STATE_NOTICES[sendState]
+  return justApproved ? SEND_STATE_NOTICES.queued : null
 }
 
 function approveErrorMessage(error: unknown): string {
-  if (error instanceof QuoteApproveError) {
-    if (error.code && ERROR_CODE_MESSAGES[error.code]) {
-      return ERROR_CODE_MESSAGES[error.code] as string
-    }
-    if (error.status === 403) return ERROR_CODE_MESSAGES.forbidden as string
-    if (error.status === 404) return ERROR_CODE_MESSAGES.not_found as string
-    return 'Não foi possível aprovar a cotação. Tente novamente.'
+  if (!(error instanceof QuoteApproveError)) {
+    return 'Não foi possível aprovar a cotação por erro de conexão. Tente novamente.'
   }
-  return 'Não foi possível aprovar a cotação por erro de conexão. Tente novamente.'
+  const mapped = error.code ? ERROR_CODE_MESSAGES[error.code] : undefined
+  if (mapped) return mapped
+  if (error.status === 403) return FORBIDDEN_MESSAGE
+  if (error.status === 404) return NOT_FOUND_MESSAGE
+  return 'Não foi possível aprovar a cotação. Tente novamente.'
+}
+
+type ApproveFeedbackProps = {
+  errorText: string | null
+  notice: SendNotice | null
+  disabledReason: string | null
+}
+
+function ApproveFeedback({ errorText, notice, disabledReason }: ApproveFeedbackProps) {
+  return (
+    <>
+      {errorText ? (
+        <p
+          role="alert"
+          className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+        >
+          {errorText}
+        </p>
+      ) : null}
+      {notice ? (
+        <p
+          role={notice.isError ? 'alert' : 'status'}
+          className={cn(
+            'rounded-md border px-3 py-2 text-xs',
+            notice.isError
+              ? 'border-red-200 bg-red-50 text-red-700'
+              : 'border-border bg-muted/40 text-foreground',
+          )}
+        >
+          {notice.text}
+        </p>
+      ) : null}
+      {!notice && disabledReason ? (
+        <p className="text-muted-foreground text-xs">{disabledReason}</p>
+      ) : null}
+    </>
+  )
 }
 
 type ConfirmApproveDialogProps = {
@@ -118,6 +153,7 @@ type ConfirmApproveDialogProps = {
   onOpenChange: (open: boolean) => void
   version: number | null
   recipient: string
+  canApprove: boolean
   isPending: boolean
   onConfirm: () => void
 }
@@ -127,6 +163,7 @@ function ConfirmApproveDialog({
   onOpenChange,
   version,
   recipient,
+  canApprove,
   isPending,
   onConfirm,
 }: ConfirmApproveDialogProps) {
@@ -172,7 +209,7 @@ function ConfirmApproveDialog({
           >
             Cancelar
           </Button>
-          <Button type="button" disabled={isPending} onClick={onConfirm}>
+          <Button type="button" disabled={isPending || !canApprove} onClick={onConfirm}>
             {isPending ? 'Aprovando…' : 'Confirmar e enviar'}
           </Button>
         </DialogFooter>
@@ -232,7 +269,7 @@ export function QuoteApproveAction({
   const errorText = approve.isError ? approveErrorMessage(approve.error) : null
 
   async function handleConfirm() {
-    if (inFlightRef.current || approve.isPending || !approval.quoteVersionId) return
+    if (inFlightRef.current || !canApprove || !approval.quoteVersionId) return
     inFlightRef.current = true
     try {
       await approve.mutateAsync(approval.quoteVersionId)
@@ -264,32 +301,11 @@ export function QuoteApproveAction({
         {trailingActions}
       </div>
 
-      {errorText ? (
-        <p
-          role="alert"
-          className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
-        >
-          {errorText}
-        </p>
-      ) : null}
-
-      {notice ? (
-        <p
-          role={notice.isError ? 'alert' : 'status'}
-          className={cn(
-            'rounded-md border px-3 py-2 text-xs',
-            notice.isError
-              ? 'border-red-200 bg-red-50 text-red-700'
-              : 'border-border bg-muted/40 text-foreground',
-          )}
-        >
-          {notice.text}
-        </p>
-      ) : null}
-
-      {!canApprove && !notice && disabledReason ? (
-        <p className="text-muted-foreground text-xs">{disabledReason}</p>
-      ) : null}
+      <ApproveFeedback
+        errorText={errorText}
+        notice={notice}
+        disabledReason={canApprove ? null : disabledReason}
+      />
 
       {footerNote}
 
@@ -299,6 +315,7 @@ export function QuoteApproveAction({
           onOpenChange={setDialogOpen}
           version={approval.version}
           recipient={approval.expectedRecipient}
+          canApprove={canApprove}
           isPending={approve.isPending}
           onConfirm={handleConfirm}
         />

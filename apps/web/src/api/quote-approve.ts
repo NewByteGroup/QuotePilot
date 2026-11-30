@@ -46,6 +46,22 @@ async function invalidateQuoteQueries(
   ])
 }
 
+async function postApproveQuote(organizationId: string | undefined, quoteVersionId: string) {
+  if (!organizationId) {
+    throw new QuoteApproveError(400, 'missing_organization', 'Organização ativa indisponível.')
+  }
+  const { data, error, response } = await coreClient.POST('/quotes/{id}/approve', {
+    params: {
+      header: { 'X-Organization-Id': organizationId },
+      path: { id: quoteVersionId },
+    },
+  })
+  if (!response.ok || !data) {
+    throw new QuoteApproveError(response.status, error?.error, error?.message)
+  }
+  return data
+}
+
 /**
  * Approves a specific quote version (never the RFQ UUID) in the active organization
  * and refreshes quote detail and inbox queries on 200 or stale-version conflicts.
@@ -56,24 +72,9 @@ export function useApproveQuote(rfqId: string) {
   const organizationId = useSession().data?.organization.id
 
   return useMutation({
-    mutationFn: async (quoteVersionId: string) => {
-      if (!organizationId) {
-        throw new QuoteApproveError(400, 'missing_organization', 'Organização ativa indisponível.')
-      }
-      const { data, error, response } = await coreClient.POST('/quotes/{id}/approve', {
-        params: {
-          header: { 'X-Organization-Id': organizationId },
-          path: { id: quoteVersionId },
-        },
-      })
-      if (!response.ok || !data) {
-        throw new QuoteApproveError(response.status, error?.error, error?.message)
-      }
-      return data
-    },
+    mutationFn: (quoteVersionId: string) => postApproveQuote(organizationId, quoteVersionId),
     onSuccess: async () => {
-      if (!organizationId) return
-      await invalidateQuoteQueries(queryClient, organizationId, rfqId)
+      if (organizationId) await invalidateQuoteQueries(queryClient, organizationId, rfqId)
     },
     onError: async (error) => {
       if (!organizationId || !(error instanceof QuoteApproveError)) return
