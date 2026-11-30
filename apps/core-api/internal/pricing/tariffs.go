@@ -7,7 +7,10 @@ import (
 )
 
 // tariffKey is the private_tariffs natural key (RFC-002 step 3): all
-// versions of "the same charge" share it across batches.
+// versions of "the same charge" share it across batches. weightBreak
+// extends it for the AIR ladder (spec 2026-11-28): each bracket is a
+// distinct price — correcting the +100 rate must not tombstone the +45
+// row of the same charge. Break-less rows share "" and are unaffected.
 type tariffKey struct {
 	carrierOrAgent  string
 	originLocode    string
@@ -16,6 +19,7 @@ type tariffKey struct {
 	equipmentOrUnit string
 	chargeCategory  ChargeCategory
 	chargeCode      string
+	weightBreak     string
 }
 
 func (r TariffCandidate) key() tariffKey {
@@ -27,12 +31,13 @@ func (r TariffCandidate) key() tariffKey {
 		equipmentOrUnit: r.EquipmentOrUnit,
 		chargeCategory:  r.ChargeCategory,
 		chargeCode:      r.ChargeCode,
+		weightBreak:     r.WeightBreak,
 	}
 }
 
 func (k tariffKey) String() string {
-	return fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s", k.carrierOrAgent, k.originLocode,
-		k.destLocode, k.modal, k.equipmentOrUnit, k.chargeCategory, k.chargeCode)
+	return fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%s", k.carrierOrAgent, k.originLocode,
+		k.destLocode, k.modal, k.equipmentOrUnit, k.chargeCategory, k.chargeCode, k.weightBreak)
 }
 
 // resolveTariffs applies spec §4 step 3: keep rows in their validity

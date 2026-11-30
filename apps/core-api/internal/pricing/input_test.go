@@ -254,9 +254,33 @@ func TestValidate_RejectsBadFeeBand(t *testing.T) {
 	in := fobFCLInput()
 	in.Snapshots = []FeeBand{
 		{SnapshotID: testUUID3, Location: "", CIFMin: decimal.Zero, CIFMax: d("100"),
-			Amount: d("500.0000"), Currency: "BRL"},
+			PeriodDays: 5, Amount: d("500.0000"), Currency: "BRL"},
 	}
 	requireErr(t, in.validate(), "location")
+}
+
+// TestValidate_RejectsBadFeeBandDomains pins the issue-#100 tightenings:
+// a non-positive period and negative optional bounds are config errors,
+// never INCOMPLETE rows (spec 2026-11-30 decision 3).
+func TestValidate_RejectsBadFeeBandDomains(t *testing.T) {
+	cases := []struct {
+		name string
+		mut  func(*FeeBand)
+		want string
+	}{
+		{"zero period", func(b *FeeBand) { b.PeriodDays = 0 }, "period"},
+		{"negative period", func(b *FeeBand) { b.PeriodDays = -2 }, "period"},
+		{"negative weight min", func(b *FeeBand) { b.WeightMinKg = dp("-1") }, "weight"},
+		{"negative volume min", func(b *FeeBand) { b.VolumeMinM3 = dp("-0.5") }, "volume"},
+		{"cif_min above cif_max", func(b *FeeBand) { b.CIFMin, b.CIFMax = d("200"), d("100") }, "cif_min"},
+	}
+	for _, tc := range cases {
+		in := fobFCLInput()
+		b := band("BRSSZ", "0", "100000", 5, "900.0000")
+		tc.mut(&b)
+		in.Snapshots = []FeeBand{b}
+		requireErr(t, in.validate(), tc.want)
+	}
 }
 
 func TestValidate_RejectsBadFXRate(t *testing.T) {

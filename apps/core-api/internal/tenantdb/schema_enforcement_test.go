@@ -35,7 +35,9 @@ func TestSchemaEnforcementSnapshotImmutability(t *testing.T) {
 	var snapshotID uuid.UUID
 	require.NoError(t, migrator.QueryRow(ctx, `
 		INSERT INTO app.public_snapshots (connector_id, parser_version, raw_markdown_hash, extracted_rates_json, source_url, scraped_at)
-		SELECT id, 'p1', 'sha256:deadbeef', '{}'::jsonb, target_url, now()
+		SELECT id, 'p1', 'sha256:deadbeef',
+			'{"schema_version":"1","kind":"terminal_storage_bands","rates":[]}'::jsonb,
+			target_url, now()
 		FROM app.connectors WHERE slug = $1
 		RETURNING id`, slug).Scan(&snapshotID))
 
@@ -354,7 +356,9 @@ func TestSchemaEnforcementPlatformFunctions(t *testing.T) {
 	require.NoError(t, admin.Pool().QueryRow(ctx, `
 		SELECT app.platform_insert_public_snapshot(
 			$1, 'p1', 'https://example.test/feed', 'sha256:cafe',
-			'platform/snapshots/lint.json', '{}'::jsonb, 0.98, '[]'::jsonb, now())`,
+			'platform/snapshots/lint.json',
+			'{"schema_version":"1","kind":"terminal_storage_bands","rates":[]}'::jsonb,
+			0.98, '[]'::jsonb, now())`,
 		slug).Scan(&snapshotID))
 	require.NotEqual(t, uuid.Nil, snapshotID)
 	_, err = admin.Pool().Exec(ctx,
@@ -429,7 +433,9 @@ func TestSchemaEnforcementPlatformFunctions(t *testing.T) {
 	require.NoError(t, admin.Pool().QueryRow(ctx, `
 		SELECT app.platform_insert_public_snapshot(
 			$1, 'p1', 'https://example.test/other', 'sha256:f00d',
-			'platform/snapshots/lint-b.json', '{}'::jsonb, 0.5, '[]'::jsonb, now())`,
+			'platform/snapshots/lint-b.json',
+			'{"schema_version":"1","kind":"terminal_storage_bands","rates":[]}'::jsonb,
+			0.5, '[]'::jsonb, now())`,
 		otherSlug).Scan(&foreignSnapshot))
 	_, err = admin.Pool().Exec(ctx,
 		`SELECT app.platform_insert_healing_session($1, $2, NULL, NULL, NULL, NULL)`,

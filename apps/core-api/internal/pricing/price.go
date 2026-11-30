@@ -85,6 +85,10 @@ type assembly struct {
 	reasons map[Reason]struct{}
 	warns   map[string]struct{}
 	assumps map[Assumption]struct{}
+	// airAllIn records that a winning AIR freight row bundles FSC/SSC:
+	// the surcharge pool then drops fuel/security codes so the bundled
+	// charges are never billed twice (RFC-001 §air export formula).
+	airAllIn bool
 }
 
 func (a *assembly) reason(r Reason) { a.reasons[r] = struct{}{} }
@@ -305,6 +309,14 @@ func (a *assembly) buildFreight(g *groups, resolved []TariffCandidate, v offerVe
 	}
 	a.priceFreightWinners(res.winners)
 	a.priceAlternates(res)
+	// An all-in AIR winner bundles FSC/SSC into its rate: the surcharge
+	// pool must not bill them again (RFC-001 §air export formula).
+	for _, w := range res.winners {
+		if w.allIn {
+			a.airAllIn = true
+			a.assume(AssumptionAirAllInRate)
+		}
+	}
 	// Fixed fees scoped to the freight group are pass-through charges
 	// (e.g. a booking fee) — never part of the markup aggregate.
 	a.emitPassFees(CategoryIntlFreight)
@@ -568,8 +580,13 @@ func (a *assembly) buildGroup(s groupSpec, resolved []TariffCandidate, v offerVe
 	if v.usable != nil {
 		cands = append(cands, offerCandsFor(s.chcat, s.cat, v.usable, a.in, a.fxr)...)
 	}
+	fees := fixedFeeCands(s.cat, a.in.FixedFees, a.fxr)
+	if s.cat == CategorySurcharge && a.airAllIn {
+		cands = a.dropBundledSurcharges(cands)
+		fees = a.dropBundledSurcharges(fees)
+	}
 	res := collectGroup(cands)
-	winners := append(res.winners, fixedFeeCands(s.cat, a.in.FixedFees, a.fxr)...)
+	winners := append(res.winners, fees...)
 	if len(winners) == 0 && s.required {
 		a.missingGroup(s.cat, v)
 	}

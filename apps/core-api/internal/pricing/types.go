@@ -215,6 +215,10 @@ const (
 	// duties are modeled as DESTINATION_CHARGE rows inside block D —
 	// there is no separate duty estimation (spec out-of-scope).
 	AssumptionExportDutiesAsDestination Assumption = "EXPORT_DUTIES_AS_DESTINATION"
+	// AIR_ALL_IN_RATE marks an all-in AIR freight winner (RFC-001 §air
+	// export formula, spec 2026-11-28): the per-kg rate bundles FSC/SSC,
+	// so separate fuel/security surcharge lines are not billed.
+	AssumptionAirAllInRate Assumption = "AIR_ALL_IN_RATE"
 )
 
 // Line flag vocabulary (spec §9), applied to Line.Flags.
@@ -224,6 +228,14 @@ const (
 	FlagMinMarkupApplied = "MIN_MARKUP_APPLIED"
 	FlagOfferExpired     = "OFFER_EXPIRED"
 	FlagDeclaredBasis    = "DECLARED_BASIS"
+	// AIR_BREAK_EVEN marks a freight line billed at the next higher
+	// break's minimum weight because it priced cheaper (RFC-001 §air
+	// export formula: "92 kg may bill as 100 kg").
+	FlagAirBreakEven = "AIR_BREAK_EVEN"
+	// AIR_MIN_APPLIED marks a freight line whose billed amount is the
+	// ladder's flat MIN charge — the minimum floor bound, or the whole
+	// charge on a MIN-only ladder.
+	FlagAirMinApplied = "AIR_MIN_APPLIED"
 )
 
 // FX source keys the worker writes on FXRate rows (spec §6).

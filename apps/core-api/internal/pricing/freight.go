@@ -46,6 +46,10 @@ type candLine struct {
 	carrier  bool // carrier-charged → carrier FX path (spec §6)
 	rate     decimal.Decimal
 	flags    []string
+	// allIn marks an AIR freight winner whose per-kg rate bundles
+	// FSC/SSC (spec 2026-11-28): separate fuel/security surcharge lines
+	// for the freight block are suppressed to avoid double-charging.
+	allIn bool
 }
 
 // netBRL is the unrounded BRL cost used for cheapest-wins comparison
@@ -193,10 +197,14 @@ func tariffFreight(v offerVerdict, tariffs []candLine) freightResult {
 }
 
 // freightTariffCands prices every resolved freight tariff row: FCL nets
-// per container count, AIR nets on the chargeable base (spec §5). The
-// shared applicability gate re-verifies modal, route and equipment —
+// per container count, AIR nets on the chargeable base (spec §5) —
+// weight-break rows price per ladder in airbreaks.go. The shared
+// applicability gate re-verifies modal, route and equipment —
 // a misplaced-but-valid row must never win the freight group (rule 6).
 func freightTariffCands(in Input, resolved []TariffCandidate, fxr *fxResolver) []candLine {
+	if in.Modal == ModalAIR {
+		return airFreightTariffCands(in, resolved, fxr)
+	}
 	out := make([]candLine, 0, len(resolved))
 	for _, r := range resolved {
 		if r.ChargeCategory != freightCategory(in.Modal) || !tariffApplies(r, in) {
@@ -211,8 +219,9 @@ func freightTariffCands(in Input, resolved []TariffCandidate, fxr *fxResolver) [
 	return out
 }
 
-// toFreightTariffCand maps a resolved freight tariff row to a candidate
-// at its chargeable net (per-container FCL, per-kg AIR).
+// toFreightTariffCand maps a resolved FCL freight tariff row to a
+// candidate at its per-container net. AIR rows never reach it: the
+// modal branches into airFreightTariffCands first.
 func toFreightTariffCand(in Input, r TariffCandidate) candLine {
 	return candLine{
 		cat:      CategoryIntlFreight,
@@ -233,13 +242,10 @@ func freightCategory(m Modal) ChargeCategory {
 	return ChargeOceanFreight
 }
 
-// freightNet is the candidate's source-currency net: FCL tariffs rate
-// per equipment unit, AIR tariffs rate per chargeable kg, offer charges
-// arrive already totalled.
+// freightNet is the FCL candidate's source-currency net: tariffs rate
+// per equipment unit, offer charges arrive already totalled. AIR nets
+// (per-kg and per-ladder) are computed in airbreaks.go.
 func freightNet(in Input, r TariffCandidate) decimal.Decimal {
-	if in.Modal == ModalAIR {
-		return airBaseNet(r, chargeableKg(in.GrossKg, in.VolumeM3))
-	}
 	return r.NetAmount.Mul(decimal.NewFromInt(int64(in.ContainerCount)))
 }
 

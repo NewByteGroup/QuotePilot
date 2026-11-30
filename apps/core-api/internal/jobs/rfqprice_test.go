@@ -289,6 +289,7 @@ type lineRow struct {
 	Category   string
 	SourceType string
 	TariffID   *uuid.UUID
+	SnapshotID *uuid.UUID
 	Currency   string
 	Amount     string
 	FXRate     string
@@ -304,6 +305,7 @@ func loadLines(t *testing.T, db *tenantdb.DB, org, quote uuid.UUID) []lineRow {
 	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT sort_order, category::text, source_type::text, private_tariff_id,
+			       public_snapshot_id,
 			       original_currency, original_amount::text, fx_rate_used::text,
 			       cost_amount_brl::text, sell_amount_brl::text, line_confidence::text,
 			       flags::text
@@ -315,6 +317,7 @@ func loadLines(t *testing.T, db *tenantdb.DB, org, quote uuid.UUID) []lineRow {
 		for rows.Next() {
 			var l lineRow
 			if err := rows.Scan(&l.SortOrder, &l.Category, &l.SourceType, &l.TariffID,
+				&l.SnapshotID,
 				&l.Currency, &l.Amount, &l.FXRate, &l.CostBRL, &l.SellBRL, &l.Confidence,
 				&l.Flags); err != nil {
 				return err
