@@ -364,7 +364,8 @@ func TestEditHappyPath(t *testing.T) {
 	assert.Equal(t, 0, sendJobs(t, db, quote), "the edit never enqueues the send job")
 	assert.Equal(t, 0, sendJobs(t, db, newID))
 	assert.Equal(t, 1, renderJobs(t, db, newID), "the replacement version stages its own render — Devin review")
-	assert.Equal(t, "READY", rfqStatus(t, db, org, rfq), "the edit never moves the RFQ")
+	rfqSt, _ := rfqPark(t, db, org, rfq)
+	assert.Equal(t, "READY", rfqSt, "the edit never moves the RFQ")
 }
 
 // TestEditEveryPinCarries: fields the engine pinned — quote_date,
