@@ -182,8 +182,8 @@ type renderResponse struct {
 	EmailHTML string `json:"email_html"`
 }
 
-// RenderQuote calls POST /v1/render/quote (PROVISIONAL route — pending
-// engine-owner alignment). Unlike Extract the adapter validates before
+// RenderQuote calls POST /v1/render/quote — implemented engine-side by
+// render.document (see apps/ai-engine). Unlike Extract the adapter validates before
 // returning: the untrusted payload becomes RenderResult only after pdf_b64
 // decodes to bounded %PDF bytes (rule 6); anything else is a contract
 // violation, never persisted.
