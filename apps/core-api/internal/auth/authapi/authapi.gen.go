@@ -931,11 +931,19 @@ type PriceComposition struct {
 
 // PriceItem defines model for PriceItem.
 type PriceItem struct {
-	Amount    Money   `json:"amount"`
-	Detail    *string `json:"detail"`
-	Inferred  bool    `json:"inferred"`
-	Label     string  `json:"label"`
-	UsdAmount *Money  `json:"usdAmount,omitempty"`
+	Amount   Money   `json:"amount"`
+	Detail   *string `json:"detail"`
+	Inferred bool    `json:"inferred"`
+	Label    string  `json:"label"`
+
+	// LineItemID The persisted app.quote_line_items id for this line on the
+	// returned quote version — the handle `POST /quotes/{id}/edit`
+	// requires. Each replacement version mints fresh line ids, so
+	// a client must re-read the detail after every edit (issue
+	// #122). Null only when the stored line rows and the pricing
+	// output disagree — contract drift, not a normal state.
+	LineItemID *openapi_types.UUID `json:"lineItemId"`
+	UsdAmount  *Money              `json:"usdAmount,omitempty"`
 }
 
 // PriceSection defines model for PriceSection.
