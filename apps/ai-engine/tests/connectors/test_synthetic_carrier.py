@@ -221,8 +221,9 @@ def test_out_of_catalog_wire_request_fails_during_search(
     updates: dict[str, object],
 ) -> None:
     """Out-of-catalog wire values raise ValidationError, never a KeyError."""
+    request = WireSearchRequest.model_validate({**_payload(), **updates})
     with pytest.raises(ValidationError):
-        search(wire_request_for(**updates))
+        search(request)
 
 
 @pytest.mark.parametrize(
