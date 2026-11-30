@@ -1,4 +1,4 @@
-import { FileText } from 'lucide-react'
+import { Eye, FileText } from 'lucide-react'
 import type { CoreSchemas } from '@/api/client'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -19,13 +19,37 @@ function SectionLabel({ children }: { children: string }) {
   )
 }
 
+// PDFs open in the preview dialog. The declared MIME type wins when the mail
+// carried one; it is attacker-controlled metadata never verified against the
+// bytes, so when it is absent the filename extension is the fallback signal
+// (the content endpoint serves whatever bytes exist either way).
+function isPdfAttachment(attachment: CoreSchemas['EmailAttachment']): boolean {
+  if (attachment.mimeType) return attachment.mimeType.toLowerCase() === 'application/pdf'
+  return attachment.fileName.toLowerCase().endsWith('.pdf')
+}
+
+function AttachmentContent({ attachment }: { attachment: CoreSchemas['EmailAttachment'] }) {
+  return (
+    <>
+      <FileText className="size-4 shrink-0 text-red-600" aria-hidden />
+      <span className="leading-tight">
+        <span className="block text-sm">{attachment.fileName}</span>
+        <span className="text-muted-foreground block text-xs">
+          {Math.round(attachment.sizeBytes / 1024)} KB
+        </span>
+      </span>
+    </>
+  )
+}
+
 type EmailPanelProps = {
   email: CoreSchemas['QuoteEmail']
   extraction: CoreSchemas['ExtractedField'][]
   now: Date
+  onPreviewAttachment: (attachment: CoreSchemas['EmailAttachment']) => void
 }
 
-export function EmailPanel({ email, extraction, now }: EmailPanelProps) {
+export function EmailPanel({ email, extraction, now, onPreviewAttachment }: EmailPanelProps) {
   return (
     <Card className="gap-0 rounded-lg py-0 shadow-none">
       <CardHeader className="flex flex-row items-center justify-between border-b px-4 py-4">
@@ -59,20 +83,26 @@ export function EmailPanel({ email, extraction, now }: EmailPanelProps) {
         {email.attachments.length > 0 ? (
           <div className="space-y-2">
             <SectionLabel>Anexos</SectionLabel>
-            {email.attachments.map((attachment) => (
-              <div
-                key={attachment.fileName}
-                className="flex items-center gap-3 rounded-md border px-3 py-2"
-              >
-                <FileText className="size-4 text-red-600" aria-hidden />
-                <div className="leading-tight">
-                  <p className="text-sm">{attachment.fileName}</p>
-                  <p className="text-muted-foreground text-xs">
-                    {Math.round(attachment.sizeBytes / 1024)} KB
-                  </p>
+            {email.attachments.map((attachment) =>
+              isPdfAttachment(attachment) ? (
+                <button
+                  key={attachment.id}
+                  type="button"
+                  onClick={() => onPreviewAttachment(attachment)}
+                  className="hover:bg-muted focus-visible:ring-ring/50 flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left transition-colors outline-none focus-visible:ring-2"
+                >
+                  <AttachmentContent attachment={attachment} />
+                  <Eye aria-hidden className="text-muted-foreground ml-auto size-4 shrink-0" />
+                </button>
+              ) : (
+                <div
+                  key={attachment.id}
+                  className="flex items-center gap-3 rounded-md border px-3 py-2"
+                >
+                  <AttachmentContent attachment={attachment} />
                 </div>
-              </div>
-            ))}
+              ),
+            )}
           </div>
         ) : null}
 
