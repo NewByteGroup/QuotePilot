@@ -219,8 +219,9 @@ func inboundMessageID(ctx context.Context, tx pgx.Tx, resendID string) (uuid.UUI
 // never has to be waited out (Devin Review: without the lock, a `running`
 // rfq_render dedupe-hit at enqueue time was not provably about-to-complete,
 // because the worker locks the QUOTE row, not the RFQ the endpoint holds).
-// The probe is the only RFQ → quote acquisition anywhere — the lock-order
-// invariant recordSent documents is what keeps it safe to run NOWAIT.
+// The probe shares the RFQ → quote direction with rfqprice's supersede
+// and the reject endpoint — the lock-order invariant recordSent documents
+// is what keeps it safe to run NOWAIT.
 func DraftAwaitingRender(ctx context.Context, tx pgx.Tx, rfqID uuid.UUID) (awaiting, busy bool, err error) {
 	_, rendered, found, busy, err := draftRenderState(ctx, tx, rfqID)
 	if err != nil {
@@ -235,16 +236,18 @@ func DraftAwaitingRender(ctx context.Context, tx pgx.Tx, rfqID uuid.UUID) (await
 // means pdf_storage_key carries a key.
 //
 // NOWAIT is a lock-ordering rule, not impatience: this endpoint already
-// holds FOR UPDATE on the RFQ row (RFQ → quote), while the live workers
-// acquire the quote row lock first and update the RFQ afterwards
-// (quote → RFQ; recordSent documents the invariant — no path may hold an
-// rfq_requests row lock while acquiring app.quotes). A blocking wait here
-// sits in the inverse order and deadlocks. A contended row is honest
-// "not reprocessable" signal instead — a live worker owns downstream
-// state — so lock_not_available (55P03) reports busy rather than
-// waiting. The lock attempt still matters: acquiring it proves no render
-// is mid-flight, which is what makes a `running` dedupe hit at enqueue
-// time provably about-to-complete (Devin Review).
+// holds FOR UPDATE on the RFQ row (RFQ → quote), while quote_send's
+// record tx acquires the quote row lock first and updates the RFQ
+// afterwards (quote → RFQ; recordSent documents the invariant). rfqprice
+// and the reject endpoint share this probe's direction, so while the
+// endpoint owns the RFQ row neither of them can be holding a quote lock
+// at all — they block at the RFQ acquisition — but a blocking wait here
+// would still sit inverse to a live send's record tx and deadlock it. A
+// contended row is honest "not reprocessable" signal instead — a live
+// worker owns downstream state — so lock_not_available (55P03) reports
+// busy rather than waiting. The lock attempt still matters: acquiring
+// it proves no render is mid-flight, which is what makes a `running`
+// dedupe hit at enqueue time provably about-to-complete (Devin Review).
 //
 // The SAVEPOINT is not optional: 55P03 aborts the whole transaction like
 // any statement error, so the probe must fail into a savepoint and roll
