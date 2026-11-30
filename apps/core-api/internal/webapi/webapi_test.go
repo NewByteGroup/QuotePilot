@@ -178,23 +178,61 @@ func seedRfq(t *testing.T, db *tenantdb.DB, org uuid.UUID, o rfqSeed) uuid.UUID 
 	return id
 }
 
-// seedQuote inserts one quote version against the RFQ and returns its id
-// — the value InboxQuote.quoteVersionId must carry. The detail's margin
-// triplet rides the columns while the section/fx payload rides
-// pricing_result_json, exactly as the engine persists it.
+// quoteSeed is the column set one app.quotes version carries — version,
+// status, the approval stamp, the render key and the sent marker are the
+// levers the approval-block proofs pull.
+type quoteSeed struct {
+	version       int
+	status        string
+	margin        string
+	cost          string
+	price         string
+	conf          string
+	pricingJSON   []byte
+	approvedAt    *time.Time
+	pdfKey        *string
+	sentMessageID *string
+}
+
+// seedQuote inserts one DRAFT version-1 quote against the RFQ and
+// returns its id — the value InboxQuote.quoteVersionId must carry. The
+// detail's margin triplet rides the columns while the section/fx
+// payload rides pricing_result_json, exactly as the engine persists it.
 func seedQuote(t *testing.T, db *tenantdb.DB, org, rfqID uuid.UUID, margin, cost, price, conf string, pricingJSON []byte, approvedAt *time.Time) uuid.UUID {
 	t.Helper()
+	return seedQuoteRow(t, db, org, rfqID, quoteSeed{
+		version: 1, status: "DRAFT",
+		margin: margin, cost: cost, price: price, conf: conf,
+		pricingJSON: pricingJSON, approvedAt: approvedAt,
+	})
+}
+
+// seedQuoteRow inserts one quote version with the full approval/send
+// column set — the approval block's proofs need versions, statuses,
+// stamps and storage keys seedQuote's shape cannot express.
+func seedQuoteRow(t *testing.T, db *tenantdb.DB, org, rfqID uuid.UUID, o quoteSeed) uuid.UUID {
+	t.Helper()
+	status := o.status
+	if status == "" {
+		status = "DRAFT"
+	}
+	version := o.version
+	if version == 0 {
+		version = 1
+	}
 	var id uuid.UUID
 	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 			INSERT INTO app.quotes
 				(organization_id, rfq_id, quote_number, version, status,
 				 total_cost_brl, target_margin, final_price_brl, overall_confidence,
-				 pricing_result_json, approved_at)
-			VALUES ($1, $2, $3, 1, 'DRAFT', $4, $5, $6, $7, $8, $9)
+				 pricing_result_json, approved_at, pdf_storage_key,
+				 sent_outbound_message_id)
+			VALUES ($1, $2, $3, $4, $5::app.quote_status, $6, $7, $8, $9, $10, $11, $12, $13)
 			RETURNING id`,
-			org, rfqID, "T-"+uuid.NewString()[:8], cost, margin, price, conf, pricingJSON, approvedAt).
-			Scan(&id)
+			org, rfqID, "T-"+uuid.NewString()[:8], version, status,
+			o.cost, o.margin, o.price, o.conf, o.pricingJSON, o.approvedAt,
+			o.pdfKey, o.sentMessageID).Scan(&id)
 	}))
 	return id
 }

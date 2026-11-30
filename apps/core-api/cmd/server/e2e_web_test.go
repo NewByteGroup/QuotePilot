@@ -207,7 +207,8 @@ func seedE2ERfq(t *testing.T, db *tenantdb.DB, org uuid.UUID, number int) uuid.U
 
 // seedE2EQuote inserts one DRAFT quote version and returns app.quotes.id —
 // the id /quotes/{id}/approve locks, NOT the RFQ id the detail route
-// takes. The pricing blob sells above cost so the margin gate passes.
+// takes. The pricing blob sells above cost so the margin gate passes,
+// and pdf_storage_key is set so the #121 render gate passes too.
 func seedE2EQuote(t *testing.T, db *tenantdb.DB, org, rfq uuid.UUID) uuid.UUID {
 	t.Helper()
 	out, err := json.Marshal(pricing.Output{
@@ -222,9 +223,10 @@ func seedE2EQuote(t *testing.T, db *tenantdb.DB, org, rfq uuid.UUID) uuid.UUID {
 			INSERT INTO app.quotes
 				(organization_id, rfq_id, quote_number, version, status,
 				 total_cost_brl, target_margin, final_price_brl,
-				 overall_confidence, pricing_result_json)
-			VALUES ($1, $2, $3, 1, 'DRAFT', 100.00, 0.1500, 115.00, 0.9000, $4)
-			RETURNING id`, org, rfq, "Q-"+uuid.NewString()[:8], out).Scan(&id)
+				 overall_confidence, pricing_result_json, pdf_storage_key)
+			VALUES ($1, $2, $3, 1, 'DRAFT', 100.00, 0.1500, 115.00, 0.9000, $4, $5)
+			RETURNING id`, org, rfq, "Q-"+uuid.NewString()[:8], out,
+			"tenants/"+org.String()+"/quotes/e2e_v1.pdf").Scan(&id)
 	}))
 	return id
 }

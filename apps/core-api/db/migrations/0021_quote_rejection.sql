@@ -40,7 +40,12 @@ ALTER TABLE app.quotes
 -- +goose StatementBegin
 -- IRREVERSIBLE in part: Postgres cannot remove enum values, so REJECTED
 -- stays in app.quote_status after the Down (same precedent as 0019). The
--- stamp columns and their CHECK go cleanly.
+-- stamp columns and their CHECK go cleanly. Demote persisted REJECTED
+-- versions to SUPERSEDED first: the pre-0021 approval handler refuses
+-- SUPERSEDED, so a rolled-back deploy can never approve or send a
+-- version someone already rejected (the stamp data is gone either way —
+-- the demotion only preserves the terminal refusal).
+UPDATE app.quotes SET status = 'SUPERSEDED' WHERE status = 'REJECTED';
 ALTER TABLE app.quotes
     DROP CONSTRAINT quotes_rejection_trio,
     DROP COLUMN rejected_at,

@@ -148,7 +148,7 @@ func TestRejectHappyPath(t *testing.T) {
 	user := seedUser(t)
 	seedMembership(t, org, user, platform.RolePricingAnalyst)
 	rfq := seedRfq(t, db, org)
-	quote := seedQuote(t, db, org, rfq, "DRAFT", pricingJSON(t, 100, 115))
+	quote := seedQuote(t, db, org, rfq, "DRAFT", pricingJSON(t, 100, 115), renderedKey(org))
 
 	rec := rig.postReject(t, user, org, quote, rejectBody("buyer walked away"))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -186,7 +186,7 @@ func TestRejectIdempotentNoOp(t *testing.T) {
 	testenv.SeedOrganization(t, org, "reject-idem")
 	user := seedUser(t)
 	seedMembership(t, org, user, platform.RoleOwner)
-	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115))
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115), renderedKey(org))
 
 	first := rig.postReject(t, user, org, quote, rejectBody("not competitive"))
 	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
@@ -212,7 +212,7 @@ func TestRejectRetiredRefused(t *testing.T) {
 	testenv.SeedOrganization(t, org, "reject-sup")
 	user := seedUser(t)
 	seedMembership(t, org, user, platform.RoleOwner)
-	quote := seedQuote(t, db, org, seedRfq(t, db, org), "SUPERSEDED", pricingJSON(t, 100, 115))
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "SUPERSEDED", pricingJSON(t, 100, 115), renderedKey(org))
 
 	rec := rig.postReject(t, user, org, quote, rejectBody("too late"))
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
@@ -235,14 +235,14 @@ func TestRejectNotDraftRefused(t *testing.T) {
 	seedMembership(t, org, user, platform.RolePricingAnalyst)
 	rfq := seedRfq(t, db, org)
 
-	approved := seedQuote(t, db, org, rfq, "DRAFT", pricingJSON(t, 100, 115))
+	approved := seedQuote(t, db, org, rfq, "DRAFT", pricingJSON(t, 100, 115), renderedKey(org))
 	stampApproved(t, db, org, approved, user)
 	rec := rig.postReject(t, user, org, approved, rejectBody("too late"))
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	assert.JSONEq(t, `{"error":"quote_not_draft","message":"this quote version is not an unapproved draft — rejected, approved and sent versions are read-only history"}`, rec.Body.String())
 
 	// A second RFQ: quote versions are unique per (org, rfq, version).
-	sent := seedQuote(t, db, org, seedRfq(t, db, org), "APPROVED_SENT", pricingJSON(t, 100, 115))
+	sent := seedQuote(t, db, org, seedRfq(t, db, org), "APPROVED_SENT", pricingJSON(t, 100, 115), renderedKey(org))
 	rec = rig.postReject(t, user, org, sent, rejectBody("too late"))
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 
@@ -261,7 +261,7 @@ func TestRejectUnknownAndCrossTenant404(t *testing.T) {
 	testenv.SeedOrganization(t, orgB, "reject-404b")
 	user := seedUser(t)
 	seedMembership(t, orgB, user, platform.RoleOwner)
-	foreignQuote := seedQuote(t, db, orgA, seedRfq(t, db, orgA), "DRAFT", pricingJSON(t, 100, 115))
+	foreignQuote := seedQuote(t, db, orgA, seedRfq(t, db, orgA), "DRAFT", pricingJSON(t, 100, 115), renderedKey(orgA))
 
 	rec := rig.postReject(t, user, orgB, uuid.New(), rejectBody("gone"))
 	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
@@ -294,7 +294,7 @@ func TestRejectRoleMatrix(t *testing.T) {
 			testenv.SeedOrganization(t, org, "reject-role-"+strings.ToLower(tc.role))
 			user := seedUser(t)
 			seedMembership(t, org, user, tc.role)
-			quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115))
+			quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115), renderedKey(org))
 			rec := rig.postReject(t, user, org, quote, rejectBody("no deal"))
 			assert.Equal(t, tc.want, rec.Code, "%s reject: %s", tc.role, rec.Body.String())
 		})
@@ -312,7 +312,7 @@ func TestRejectReasonValidation(t *testing.T) {
 	testenv.SeedOrganization(t, org, "reject-valid")
 	user := seedUser(t)
 	seedMembership(t, org, user, platform.RoleOwner)
-	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115))
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115), renderedKey(org))
 
 	for _, tc := range []struct {
 		name string
@@ -360,7 +360,7 @@ func TestRejectUnauthenticated(t *testing.T) {
 	testenv.SeedOrganization(t, org, "reject-unauth")
 	user := seedUser(t)
 	seedMembership(t, org, user, platform.RoleOwner)
-	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115))
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115), renderedKey(org))
 
 	req := httptest.NewRequest(http.MethodPost, "/quotes/"+quote.String()+"/reject",
 		strings.NewReader(`{"reason":"x"}`))

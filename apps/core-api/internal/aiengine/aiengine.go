@@ -162,6 +162,24 @@ type RenderQuoteData struct {
 	OverallConfidence decimal.Decimal `json:"overall_confidence"`
 	Warnings          []string        `json:"warnings"`
 	Assumptions       []string        `json:"assumptions"`
+	// CommercialGroups is the pinned sell-side document payload: grouped
+	// original-currency sale amounts straight from pricing_result_json —
+	// never costs, BRL totals or FX (RFC-001 §5/6).
+	CommercialGroups []RenderCommercialGroup `json:"commercial_groups"`
+}
+
+// RenderCommercialGroup is a pinned original-currency group for the PDF.
+type RenderCommercialGroup struct {
+	Group        string                 `json:"group"`
+	Currency     string                 `json:"currency"`
+	SellOriginal decimal.Decimal        `json:"sell_original"`
+	Lines        []RenderCommercialLine `json:"lines"`
+}
+
+// RenderCommercialLine is a sell-side document row, without costs or FX.
+type RenderCommercialLine struct {
+	Description  string          `json:"description"`
+	SellOriginal decimal.Decimal `json:"sell_original"`
 }
 
 // RenderLine is one persisted quote_line_items row on the wire.
@@ -247,8 +265,10 @@ func (e *EngineError) Error() string {
 }
 
 // Transient reports whether retrying may succeed: transport errors, 408
-// (request timeout), 425 (too early), 429 (rate limited) and 5xx. Contract
-// violations are never transient.
+// (request timeout), 425 (too early), 429 (rate limited), 5xx, and — for
+// render_quote only — 404, which means the engine image still predates
+// the route while the deploy rolls out (see apps/ai-engine README).
+// Contract violations are never transient.
 func (e *EngineError) Transient() bool {
 	if e.Contract {
 		return false
@@ -258,6 +278,8 @@ func (e *EngineError) Transient() bool {
 		return true
 	case http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
 		return true
+	case http.StatusNotFound:
+		return e.Op == "render_quote" // The renderer route may not be deployed yet.
 	}
 	return e.StatusCode >= 500
 }

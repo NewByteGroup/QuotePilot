@@ -238,6 +238,26 @@ function emailDomainFor(customerName: string): string {
   return `${slug}.com.br`
 }
 
+// The approval block mirrors what the real detail endpoint derives:
+// sent quotes are already_approved/sent, ready_to_send ones are an
+// approvable rendered draft, anything earlier has no version yet.
+function approvalFor(quote: Schemas['InboxQuote']): Schemas['QuoteApproval'] {
+  const sent = quote.status === 'sent'
+  const approvable = quote.status === 'ready_to_send'
+  return {
+    quoteVersionId: quote.quoteVersionId ?? (approvable || sent ? quote.id : null),
+    version: quote.quoteVersionId || approvable || sent ? 1 : null,
+    readiness: sent
+      ? { ready: false, reason: 'already_approved' }
+      : approvable
+        ? { ready: true, reason: 'ok' }
+        : { ready: false, reason: 'not_found' },
+    sendState: sent ? 'sent' : 'none',
+    pdfReady: approvable || sent,
+    expectedRecipient: `compras@${emailDomainFor(quote.customerName)}`,
+  }
+}
+
 export function buildQuoteDetail(
   quote: Schemas['InboxQuote'],
   organization: Schemas['SessionOrganization'],
@@ -245,6 +265,7 @@ export function buildQuoteDetail(
   const facts = cargoFactsFor(quote)
   return {
     quote,
+    approval: approvalFor(quote),
     email: {
       from: `compras@${emailDomainFor(quote.customerName)}`,
       to: organization.inboundAddress,

@@ -256,8 +256,11 @@ export interface paths {
          *     prepare and approve. Inside one tenant transaction the handler
          *     row-locks the quote, refuses a `SUPERSEDED` version (409
          *     `quote_superseded`), a `REJECTED` version (409 `quote_not_draft`
-         *     — rejection is terminal) and a negative-margin price (409
-         *     `negative_margin`, audited as `quote.approve_refused`), stamps
+         *     — rejection is terminal), a negative-margin price (409
+         *     `negative_margin`, audited as `quote.approve_refused`) and a
+         *     version whose `pdf_storage_key` is still empty (409
+         *     `quote_not_rendered` — recoverable, retry once the render
+         *     lands), stamps
          *     `approved_at`/`approved_by_user_id`/`approved_via='api'`, audits
          *     `quote.approved` and enqueues the S5 `quote_send` job — one commit.
          *     Re-approving an already-approved version is an idempotent no-op
@@ -612,23 +615,25 @@ export interface components {
          *     the middleware contract of spec section 7; `bad_request` covers
          *     malformed bodies and `rate_limited` the login bucket (spec section
          *     8.1 leaves the code unpinned — this contract fixes it).
-         *     `quote_superseded` and `negative_margin` are the two conflict
-         *     refusals of quote approval (spec 2026-11-11 section 4);
-         *     `quote_not_draft` is the conflict refusal the quote actions share
-         *     for a version that is no longer an unapproved DRAFT — approved,
-         *     sent or rejected versions are read-only history (issue #123);
-         *     `validation_failed` carries the semantic 422s a well-formed JSON
-         *     body can still fail (an empty reject reason, an unknown
-         *     `line_item_id`, a negative or sub-cent amount);
-         *     `rfq_not_parked` is the permanent conflict refusal of RFQ
-         *     reprocess — the RFQ is not in a reprocessable state (its
+         *     `quote_superseded`, `negative_margin` and `quote_not_rendered`
+         *     are the conflict refusals of quote approval (spec 2026-11-11
+         *     section 4) — the last is the recoverable one: the version's PDF
+         *     has not landed yet, so the client may retry once the render
+         *     finishes; `quote_not_draft` is the conflict refusal the quote
+         *     actions share for a version that is no longer an unapproved
+         *     DRAFT — approved, sent or rejected versions are read-only
+         *     history (issue #123); `validation_failed` carries the semantic
+         *     422s a well-formed JSON body can still fail (an empty reject
+         *     reason, an unknown `line_item_id`, a negative or sub-cent
+         *     amount); `rfq_not_parked` is the permanent conflict refusal of
+         *     RFQ reprocess — the RFQ is not in a reprocessable state (its
          *     current status rides the 409 body alongside the code).
          *     `rfq_busy` is the transient one — a live worker holds the
          *     DRAFT quote's row lock, so retry shortly even when `status`
          *     still reads parked.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "unauthenticated" | "missing_organization" | "not_found" | "forbidden" | "rate_limited" | "internal" | "quote_superseded" | "negative_margin" | "quote_not_draft" | "validation_failed" | "rfq_not_parked" | "rfq_busy";
+        ErrorCode: "bad_request" | "unauthenticated" | "missing_organization" | "not_found" | "forbidden" | "rate_limited" | "internal" | "quote_superseded" | "negative_margin" | "quote_not_draft" | "validation_failed" | "quote_not_rendered" | "rfq_not_parked" | "rfq_busy";
         Error: {
             error: components["schemas"]["ErrorCode"];
             /**
@@ -1085,7 +1090,73 @@ export interface components {
             extraction: components["schemas"]["ExtractedField"][];
             /** @description Null while the quote is still processing. */
             pricing: components["schemas"]["PriceComposition"] | null;
+            approval: components["schemas"]["QuoteApproval"];
         };
+        /**
+         * @description Approval and send state of the LATEST quote version — the audit
+         *     page's action block (issue #120): the version handle `POST
+         *     /quotes/{id}/approve` takes, whether that call would stamp, the
+         *     S5 send's authoritative state, the render flag and the recipient
+         *     the send worker would use. Every member derives from stored
+         *     columns — the handler touches neither object storage nor a
+         *     mutation, and nothing is inferred.
+         */
+        QuoteApproval: {
+            /**
+             * Format: uuid
+             * @description `app.quotes.id` of the latest version — the path parameter
+             *     of `POST /quotes/{id}/approve` (the same value
+             *     `quote.quoteVersionId` carries). Null while no quote version
+             *     exists.
+             */
+            quoteVersionId: string | null;
+            /** @description The latest version's sequence; null while no quote version exists. */
+            version: number | null;
+            readiness: components["schemas"]["ApprovalReadiness"];
+            sendState: components["schemas"]["QuoteSendState"];
+            /**
+             * @description `pdf_storage_key` is non-empty on the latest version — the
+             *     key's presence only; the rendered object is never fetched
+             *     here.
+             */
+            pdfReady: boolean;
+            /**
+             * Format: email
+             * @description The address `quote_send` would deliver to — the RFQ's
+             *     `customer_email` through the send worker's own validation.
+             *     Null when the stored address is absent or unparseable; a
+             *     display hint for the UI, not a readiness input.
+             */
+            expectedRecipient: string | null;
+        };
+        ApprovalReadiness: {
+            /** @description True only when POST /quotes/{id}/approve on quoteVersionId would stamp. */
+            ready: boolean;
+            reason: components["schemas"]["ApprovalReadinessReason"];
+        };
+        /**
+         * @description Why `ready` is false — the vocabulary of the approve endpoint's
+         *     refusal kinds, in its own check order: `not_found` when the RFQ
+         *     carries no quote version yet (the approve call would 404),
+         *     `superseded` for a version retired by recalculation,
+         *     `already_approved` for the idempotent no-op state,
+         *     `negative_margin` for a below-cost pinned price and
+         *     `quote_not_rendered` while `pdf_storage_key` is still empty.
+         *     `ok` pairs with `ready: true`.
+         * @enum {string}
+         */
+        ApprovalReadinessReason: "ok" | "not_found" | "quote_not_rendered" | "superseded" | "already_approved" | "negative_margin";
+        /**
+         * @description The S5 send's authoritative state — derived, never inferred:
+         *     `sent` when `sent_outbound_message_id` is set; `queued` while a
+         *     live `quote_send` river job exists; `failed` once the send job
+         *     reached a terminal state or a `quote.send_refused` audit row was
+         *     written; `none` for a version never approved; `unknown` for an
+         *     approved, unsent version with no live job and no failure signal
+         *     (a completed job whose bookkeeping drifted lands here too).
+         * @enum {string}
+         */
+        QuoteSendState: "none" | "queued" | "sent" | "failed" | "unknown";
         QuoteEmail: {
             /** Format: email */
             from: string;
@@ -1873,7 +1944,11 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Quote with the original email, agent extraction and price composition. */
+            /**
+             * @description Quote with the original email, agent extraction, price
+             *     composition and the `approval` block the audit page's
+             *     approve action needs (issue #120).
+             */
             200: {
                 headers: {
                     [name: string]: unknown;

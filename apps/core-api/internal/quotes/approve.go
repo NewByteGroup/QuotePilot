@@ -77,6 +77,7 @@ const (
 	kindSuperseded
 	kindNegativeMargin
 	kindRejectedVersion
+	kindPdfNotReady
 )
 
 // approveOutcome carries the decision plus the stored stamp the 200 body
@@ -102,6 +103,7 @@ type quoteRow struct {
 	approvedBy  *uuid.UUID
 	rejectedAt  *time.Time
 	rejectedBy  *uuid.UUID
+	pdfKey      *string
 	pricingJSON []byte
 }
 
@@ -161,6 +163,16 @@ func (e *Endpoints) approve(
 			out = approveOutcome{kind: kindNegativeMargin}
 			return nil
 		}
+		// Issue #121: the rendered PDF must exist before the send can be
+		// released — approving an unrendered version would enqueue a send
+		// the worker can only refuse. Key presence only: no storage call
+		// runs under the row lock (the worker's own missing-object check
+		// stays). Unlike negative_margin this refusal writes no audit —
+		// it is recoverable render timing, not a policy violation.
+		if q.pdfKey == nil || *q.pdfKey == "" {
+			out = approveOutcome{kind: kindPdfNotReady}
+			return nil
+		}
 		return e.stamp(ctx, tx, orgID, userID, correlationID, q, &out)
 	})
 	return out, err
@@ -173,11 +185,12 @@ func lockQuote(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) (quoteRow, boo
 	err := tx.QueryRow(ctx, `
 		SELECT id, status::text, quote_number, version,
 		       approved_at, approved_by_user_id,
-		       rejected_at, rejected_by_user_id, pricing_result_json
+		       rejected_at, rejected_by_user_id, pdf_storage_key,
+		       pricing_result_json
 		FROM app.quotes WHERE id = $1 FOR UPDATE`, quoteID).
 		Scan(&q.id, &q.status, &q.quoteNumber, &q.version,
 			&q.approvedAt, &q.approvedBy,
-			&q.rejectedAt, &q.rejectedBy, &q.pricingJSON)
+			&q.rejectedAt, &q.rejectedBy, &q.pdfKey, &q.pricingJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return quoteRow{}, false, nil
 	}
@@ -283,6 +296,10 @@ func (o approveOutcome) response(quoteID uuid.UUID) authapi.ApproveQuoteResponse
 	case kindNegativeMargin:
 		return authapi.ApproveQuote409JSONResponse{
 			ConflictJSONResponse: authapi.ConflictJSONResponse(authapi.NewError(authapi.ErrorCodeNegativeMargin)),
+		}
+	case kindPdfNotReady:
+		return authapi.ApproveQuote409JSONResponse{
+			ConflictJSONResponse: authapi.ConflictJSONResponse(authapi.NewError(authapi.ErrorCodeQuoteNotRendered)),
 		}
 	}
 	return authapi.ApproveQuote500JSONResponse{
