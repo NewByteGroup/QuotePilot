@@ -79,9 +79,9 @@ func TestUpgradeV1OrphanReceiptsRefused(t *testing.T) {
 	require.NoError(t, goose.UpContext(ctx, migDB, "."), "a reconciled v1 database must upgrade")
 	version, err = goose.GetDBVersionContext(ctx, migDB)
 	require.NoError(t, err)
-	// Head version: bump when a migration lands (0021 adds the
-	// REJECTED quote status and the rejection columns for issue #123).
-	assert.Equal(t, int64(21), version)
+	// Head version: bump when a migration lands (0022 adds the
+	// tenant-scoped identity writers for the web settings surface).
+	assert.Equal(t, int64(22), version)
 	assert.True(t, relationExists(t, ctx, migDB, "app.organizations"))
 }
 

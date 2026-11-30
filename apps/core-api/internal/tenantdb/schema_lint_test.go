@@ -96,6 +96,8 @@ var tenantFunctions = []string{
 	"app.record_inbound_quarantine(text, text, jsonb, uuid[], text, text, timestamptz)",
 	"app.is_platform_admin(uuid)",
 	"app.list_inbound_quarantine(integer, integer)",
+	"app.update_organization_identity(text, text, text, text, text, text)",
+	"app.set_organization_letterhead_logo(text)",
 }
 
 // platformFunctions are the platform path's SECURITY DEFINER surface;

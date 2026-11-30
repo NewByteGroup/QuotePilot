@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"time"
 
@@ -43,6 +44,27 @@ func (e ApprovalReadinessReason) Valid() bool {
 	case ReasonQuoteNotRendered:
 		return true
 	case ReasonSuperseded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConnectorKind.
+const (
+	Fx           ConnectorKind = "fx"
+	FxReference  ConnectorKind = "fx_reference"
+	PublicTariff ConnectorKind = "public_tariff"
+)
+
+// Valid indicates whether the value is a known member of the ConnectorKind enum.
+func (e ConnectorKind) Valid() bool {
+	switch e {
+	case Fx:
+		return true
+	case FxReference:
+		return true
+	case PublicTariff:
 		return true
 	default:
 		return false
@@ -208,6 +230,30 @@ func (e MembershipRole) Valid() bool {
 	}
 }
 
+// Defines values for NetRateTableStatus.
+const (
+	RateTableActive     NetRateTableStatus = "active"
+	RateTableExpired    NetRateTableStatus = "expired"
+	RateTableExpiring   NetRateTableStatus = "expiring"
+	RateTableProcessing NetRateTableStatus = "processing"
+)
+
+// Valid indicates whether the value is a known member of the NetRateTableStatus enum.
+func (e NetRateTableStatus) Valid() bool {
+	switch e {
+	case RateTableActive:
+		return true
+	case RateTableExpired:
+		return true
+	case RateTableExpiring:
+		return true
+	case RateTableProcessing:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OpsConnectorStatus.
 const (
 	DEGRADED OpsConnectorStatus = "DEGRADED"
@@ -340,6 +386,72 @@ func (e QuoteStatus) Valid() bool {
 	}
 }
 
+// Defines values for RepairEventKind.
+const (
+	Anomaly           RepairEventKind = "anomaly"
+	PullRequestMerged RepairEventKind = "pull_request_merged"
+	Reprocessed       RepairEventKind = "reprocessed"
+	SessionOpened     RepairEventKind = "session_opened"
+	TestsPassed       RepairEventKind = "tests_passed"
+)
+
+// Valid indicates whether the value is a known member of the RepairEventKind enum.
+func (e RepairEventKind) Valid() bool {
+	switch e {
+	case Anomaly:
+		return true
+	case PullRequestMerged:
+		return true
+	case Reprocessed:
+		return true
+	case SessionOpened:
+		return true
+	case TestsPassed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RepairQueueItemState.
+const (
+	InProgress  RepairQueueItemState = "in_progress"
+	Scheduled   RepairQueueItemState = "scheduled"
+	WaitingSlot RepairQueueItemState = "waiting_slot"
+)
+
+// Valid indicates whether the value is a known member of the RepairQueueItemState enum.
+func (e RepairQueueItemState) Valid() bool {
+	switch e {
+	case InProgress:
+		return true
+	case Scheduled:
+		return true
+	case WaitingSlot:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RepairSessionResult.
+const (
+	Escalated RepairSessionResult = "escalated"
+	Resolved  RepairSessionResult = "resolved"
+)
+
+// Valid indicates whether the value is a known member of the RepairSessionResult enum.
+func (e RepairSessionResult) Valid() bool {
+	switch e {
+	case Escalated:
+		return true
+	case Resolved:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReprocessRfqResponseStatus.
 const (
 	Accepted ReprocessRfqResponseStatus = "accepted"
@@ -451,6 +563,11 @@ func (e UserLanguage) Valid() bool {
 	}
 }
 
+// AddRouteMarginsRequest defines model for AddRouteMarginsRequest.
+type AddRouteMarginsRequest struct {
+	Routes []NewRouteMargin `json:"routes"`
+}
+
 // AppliedFxRate defines model for AppliedFxRate.
 type AppliedFxRate struct {
 	// Label Rate used to price, e.g. "dólar armador".
@@ -506,6 +623,63 @@ type ApproveQuoteResponse struct {
 	// `REJECTED` is the terminal analyst refusal of POST
 	// /quotes/{id}/reject.
 	Status QuoteStatus `json:"status"`
+}
+
+// CompanyIdentity defines model for CompanyIdentity.
+type CompanyIdentity struct {
+	Address             string           `json:"address"`
+	LegalName           string           `json:"legalName"`
+	LetterheadLogoURL   *string          `json:"letterheadLogoUrl"`
+	PrimaryColor        string           `json:"primaryColor"`
+	PrimaryColorOptions []string         `json:"primaryColorOptions"`
+	Signature           CompanySignature `json:"signature"`
+
+	// TaxID CNPJ, formatted.
+	TaxID string `json:"taxId"`
+}
+
+// CompanySignature defines model for CompanySignature.
+type CompanySignature struct {
+	Details string `json:"details"`
+	Title   string `json:"title"`
+}
+
+// Connector defines model for Connector.
+type Connector struct {
+	CollectedAt   time.Time          `json:"collectedAt"`
+	Detail        *string            `json:"detail"`
+	HealthPercent int                `json:"healthPercent"`
+	ID            openapi_types.UUID `json:"id"`
+	Kind          ConnectorKind      `json:"kind"`
+	LatencyMs     int                `json:"latencyMs"`
+	Name          string             `json:"name"`
+
+	// Repairing True while a repair session is open for this connector.
+	Repairing bool `json:"repairing"`
+}
+
+// ConnectorKind defines model for ConnectorKind.
+type ConnectorKind string
+
+// ConnectorOverview defines model for ConnectorOverview.
+type ConnectorOverview struct {
+	Connectors []Connector     `json:"connectors"`
+	LiveRepair *RepairTimeline `json:"liveRepair"`
+	Stats      ConnectorStats  `json:"stats"`
+}
+
+// ConnectorStats defines model for ConnectorStats.
+type ConnectorStats struct {
+	ActiveSources int `json:"activeSources"`
+
+	// AverageHealthPercent Percentage as a decimal string (no floats), e.g. "12.0".
+	AverageHealthPercent  DecimalPercent `json:"averageHealthPercent"`
+	CollectionFailures24H int            `json:"collectionFailures24h"`
+	DegradedSourceNames   []string       `json:"degradedSourceNames"`
+	RepairMeanMinutes     int            `json:"repairMeanMinutes"`
+	Repairs7D             int            `json:"repairs7d"`
+	Snapshots24H          int            `json:"snapshots24h"`
+	SourceKindsSummary    string         `json:"sourceKindsSummary"`
 }
 
 // DecimalPercent Percentage as a decimal string (no floats), e.g. "12.0".
@@ -789,6 +963,42 @@ type Money struct {
 	Currency string `json:"currency"`
 }
 
+// NetRateTable defines model for NetRateTable.
+type NetRateTable struct {
+	Carrier  string             `json:"carrier"`
+	FileName string             `json:"fileName"`
+	ID       openapi_types.UUID `json:"id"`
+
+	// Lane Trade lane as shown to the user, e.g. "Ásia → Santos".
+	Lane              string             `json:"lane"`
+	ProcessingPercent *int               `json:"processingPercent"`
+	Status            NetRateTableStatus `json:"status"`
+	UploadedAt        time.Time          `json:"uploadedAt"`
+	ValidFrom         openapi_types.Date `json:"validFrom"`
+	ValidTo           openapi_types.Date `json:"validTo"`
+
+	// WeekLabel Example: w44
+	WeekLabel string `json:"weekLabel"`
+}
+
+// NetRateTablePage defines model for NetRateTablePage.
+type NetRateTablePage struct {
+	Items []NetRateTable `json:"items"`
+
+	// StaleQuoteCount Quotes priced on an expired table snapshot.
+	StaleQuoteCount int `json:"staleQuoteCount"`
+}
+
+// NetRateTableStatus defines model for NetRateTableStatus.
+type NetRateTableStatus string
+
+// NewRouteMargin defines model for NewRouteMargin.
+type NewRouteMargin struct {
+	// MarginPercent Null applies the global margin floor.
+	MarginPercent *DecimalPercent `json:"marginPercent"`
+	Route         Route           `json:"route"`
+}
+
 // OpsConnector defines model for OpsConnector.
 type OpsConnector struct {
 	// ConfidenceScore Parser confidence 0..1 as a decimal string (no floats); null until scored.
@@ -977,6 +1187,29 @@ type PriceSource struct {
 // PriceSourceKind defines model for PriceSource.Kind.
 type PriceSourceKind string
 
+// PricingAutomation defines model for PricingAutomation.
+type PricingAutomation struct {
+	Enabled bool   `json:"enabled"`
+	Key     string `json:"key"`
+	Label   string `json:"label"`
+}
+
+// PricingRules defines model for PricingRules.
+type PricingRules struct {
+	Automations []PricingAutomation `json:"automations"`
+	DispatchFee Money               `json:"dispatchFee"`
+
+	// FxSpreadPercent Percentage as a decimal string (no floats), e.g. "12.0".
+	FxSpreadPercent DecimalPercent `json:"fxSpreadPercent"`
+
+	// MarginFloorPercent Percentage as a decimal string (no floats), e.g. "12.0".
+	MarginFloorPercent DecimalPercent `json:"marginFloorPercent"`
+	RouteMargins       []RouteMargin  `json:"routeMargins"`
+
+	// TargetMarginPercent Percentage as a decimal string (no floats), e.g. "12.0".
+	TargetMarginPercent DecimalPercent `json:"targetMarginPercent"`
+}
+
 // QuoteApproval Approval and send state of the LATEST quote version — the audit
 // page's action block (issue #120): the version handle `POST
 // /quotes/{id}/approve` takes, whether that call would stamp, the
@@ -1091,6 +1324,64 @@ type RejectQuoteResponse struct {
 	// `REJECTED` is the terminal analyst refusal of POST
 	// /quotes/{id}/reject.
 	Status QuoteStatus `json:"status"`
+}
+
+// RepairEvent defines model for RepairEvent.
+type RepairEvent struct {
+	At         time.Time       `json:"at"`
+	Kind       RepairEventKind `json:"kind"`
+	Message    string          `json:"message"`
+	SessionURL *string         `json:"sessionUrl"`
+	Tag        string          `json:"tag"`
+}
+
+// RepairEventKind defines model for RepairEventKind.
+type RepairEventKind string
+
+// RepairOverview defines model for RepairOverview.
+type RepairOverview struct {
+	Current *RepairTimeline   `json:"current"`
+	History []RepairSession   `json:"history"`
+	Queue   []RepairQueueItem `json:"queue"`
+	Stats   RepairStats       `json:"stats"`
+}
+
+// RepairQueueItem defines model for RepairQueueItem.
+type RepairQueueItem struct {
+	ConnectorName string               `json:"connectorName"`
+	ScheduledAt   *time.Time           `json:"scheduledAt"`
+	State         RepairQueueItemState `json:"state"`
+}
+
+// RepairQueueItemState defines model for RepairQueueItem.State.
+type RepairQueueItemState string
+
+// RepairSession defines model for RepairSession.
+type RepairSession struct {
+	Anomaly         string              `json:"anomaly"`
+	ConnectorName   string              `json:"connectorName"`
+	DurationMinutes int                 `json:"durationMinutes"`
+	FinishedAt      time.Time           `json:"finishedAt"`
+	Result          RepairSessionResult `json:"result"`
+	SessionNumber   int                 `json:"sessionNumber"`
+}
+
+// RepairSessionResult defines model for RepairSession.Result.
+type RepairSessionResult string
+
+// RepairStats defines model for RepairStats.
+type RepairStats struct {
+	Escalated7D        int `json:"escalated7d"`
+	MttrMinutes        int `json:"mttrMinutes"`
+	Queued             int `json:"queued"`
+	Repairs7D          int `json:"repairs7d"`
+	SuccessRatePercent int `json:"successRatePercent"`
+}
+
+// RepairTimeline defines model for RepairTimeline.
+type RepairTimeline struct {
+	ConnectorName string        `json:"connectorName"`
+	Events        []RepairEvent `json:"events"`
 }
 
 // ReprocessConflict defines model for ReprocessConflict.
@@ -1250,6 +1541,17 @@ type Route struct {
 	Origin UnLocode `json:"origin"`
 }
 
+// RouteMargin defines model for RouteMargin.
+type RouteMargin struct {
+	// AppliedMarginPercent Percentage as a decimal string (no floats), e.g. "12.0".
+	AppliedMarginPercent DecimalPercent `json:"appliedMarginPercent"`
+	Customized           bool           `json:"customized"`
+
+	// DefaultMarginPercent Percentage as a decimal string (no floats), e.g. "12.0".
+	DefaultMarginPercent DecimalPercent `json:"defaultMarginPercent"`
+	Route                Route          `json:"route"`
+}
+
 // Session defines model for Session.
 type Session struct {
 	Organization SessionOrganization `json:"organization"`
@@ -1311,6 +1613,24 @@ type SwitchOrganizationRequest struct {
 
 // UnLocode Example: BRSSZ
 type UnLocode = string
+
+// UpdateCompanyIdentityRequest defines model for UpdateCompanyIdentityRequest.
+type UpdateCompanyIdentityRequest struct {
+	Address   *string `json:"address,omitempty"`
+	LegalName *string `json:"legalName,omitempty"`
+
+	// PrimaryColor Must be one of primaryColorOptions.
+	PrimaryColor *string           `json:"primaryColor,omitempty"`
+	Signature    *CompanySignature `json:"signature,omitempty"`
+
+	// TaxID CNPJ, formatted.
+	TaxID *string `json:"taxId,omitempty"`
+}
+
+// UpdatePricingAutomationRequest defines model for UpdatePricingAutomationRequest.
+type UpdatePricingAutomationRequest struct {
+	Enabled bool `json:"enabled"`
+}
 
 // UsdDisplay Internal USD equivalent pinned to the quote version; not a billing currency.
 type UsdDisplay struct {
@@ -1431,6 +1751,16 @@ type RejectQuoteParams struct {
 	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
 }
 
+// GetConnectorOverviewParams defines parameters for GetConnectorOverview.
+type GetConnectorOverviewParams struct {
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
 // ListInboxQuotesParams defines parameters for ListInboxQuotes.
 type ListInboxQuotesParams struct {
 	// Status Only quotes in this status. Omit for all.
@@ -1439,6 +1769,81 @@ type ListInboxQuotesParams struct {
 	// Q Case-insensitive match on RFQ number, customer name or subject.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
+// GetCompanyIdentityParams defines parameters for GetCompanyIdentity.
+type GetCompanyIdentityParams struct {
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
+// UpdateCompanyIdentityParams defines parameters for UpdateCompanyIdentity.
+type UpdateCompanyIdentityParams struct {
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
+// RemoveLetterheadLogoParams defines parameters for RemoveLetterheadLogo.
+type RemoveLetterheadLogoParams struct {
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
+// UploadLetterheadLogoMultipartBody defines parameters for UploadLetterheadLogo.
+type UploadLetterheadLogoMultipartBody struct {
+	File openapi_types.File `json:"file"`
+}
+
+// UploadLetterheadLogoParams defines parameters for UploadLetterheadLogo.
+type UploadLetterheadLogoParams struct {
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
+// GetPricingRulesParams defines parameters for GetPricingRules.
+type GetPricingRulesParams struct {
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
+// UpdatePricingAutomationParams defines parameters for UpdatePricingAutomation.
+type UpdatePricingAutomationParams struct {
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
+// AddRouteMarginsParams defines parameters for AddRouteMargins.
+type AddRouteMarginsParams struct {
 	// XOrganizationID Organization the request scopes to — required by the middleware, not
 	// the binding layer (an absent value reaches ResolveTenant as empty and
 	// gets the 400 {"error":"missing_organization"} only after
@@ -1459,6 +1864,26 @@ type GetQuoteDetailParams struct {
 
 // GetQuotePdfParams defines parameters for GetQuotePdf.
 type GetQuotePdfParams struct {
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
+// ListNetRateTablesParams defines parameters for ListNetRateTables.
+type ListNetRateTablesParams struct {
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
+// GetRepairOverviewParams defines parameters for GetRepairOverview.
+type GetRepairOverviewParams struct {
 	// XOrganizationID Organization the request scopes to — required by the middleware, not
 	// the binding layer (an absent value reaches ResolveTenant as empty and
 	// gets the 400 {"error":"missing_organization"} only after
@@ -1504,6 +1929,18 @@ type EditQuoteJSONRequestBody = EditQuoteRequest
 
 // RejectQuoteJSONRequestBody defines body for RejectQuote for application/json ContentType.
 type RejectQuoteJSONRequestBody = RejectQuoteRequest
+
+// UpdateCompanyIdentityJSONRequestBody defines body for UpdateCompanyIdentity for application/json ContentType.
+type UpdateCompanyIdentityJSONRequestBody = UpdateCompanyIdentityRequest
+
+// UploadLetterheadLogoMultipartRequestBody defines body for UploadLetterheadLogo for multipart/form-data ContentType.
+type UploadLetterheadLogoMultipartRequestBody UploadLetterheadLogoMultipartBody
+
+// UpdatePricingAutomationJSONRequestBody defines body for UpdatePricingAutomation for application/json ContentType.
+type UpdatePricingAutomationJSONRequestBody = UpdatePricingAutomationRequest
+
+// AddRouteMarginsJSONRequestBody defines body for AddRouteMargins for application/json ContentType.
+type AddRouteMarginsJSONRequestBody = AddRouteMarginsRequest
 
 // SwitchOrganizationJSONRequestBody defines body for SwitchOrganization for application/json ContentType.
 type SwitchOrganizationJSONRequestBody = SwitchOrganizationRequest
@@ -1614,15 +2051,45 @@ type ServerInterface interface {
 	// RejectQuote Reject a draft quote version — terminal refusal with a recorded reason.
 	// (POST /quotes/{id}/reject)
 	RejectQuote(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params RejectQuoteParams)
+	// GetConnectorOverview Shared public-data connectors, their health and the live repair
+	// (GET /v1/connectors/overview)
+	GetConnectorOverview(w http.ResponseWriter, r *http.Request, params GetConnectorOverviewParams)
 	// ListInboxQuotes Quotes in the inbox of the active organization.
 	// (GET /v1/inbox/quotes)
 	ListInboxQuotes(w http.ResponseWriter, r *http.Request, params ListInboxQuotesParams)
+	// GetCompanyIdentity Company identity used on outgoing quote emails and the PDF letterhead
+	// (GET /v1/organization/identity)
+	GetCompanyIdentity(w http.ResponseWriter, r *http.Request, params GetCompanyIdentityParams)
+	// UpdateCompanyIdentity Update company data, primary color or signature
+	// (PATCH /v1/organization/identity)
+	UpdateCompanyIdentity(w http.ResponseWriter, r *http.Request, params UpdateCompanyIdentityParams)
+	// RemoveLetterheadLogo Remove the letterhead logo
+	// (DELETE /v1/organization/identity/letterhead-logo)
+	RemoveLetterheadLogo(w http.ResponseWriter, r *http.Request, params RemoveLetterheadLogoParams)
+	// UploadLetterheadLogo Upload the logo used on the PDF letterhead and outgoing emails (PNG, JPEG or SVG, up to 2 MB)
+	// (PUT /v1/organization/identity/letterhead-logo)
+	UploadLetterheadLogo(w http.ResponseWriter, r *http.Request, params UploadLetterheadLogoParams)
+	// GetPricingRules General pricing parameters, margin per route and pricing automations
+	// (GET /v1/pricing-rules)
+	GetPricingRules(w http.ResponseWriter, r *http.Request, params GetPricingRulesParams)
+	// UpdatePricingAutomation Turn a pricing automation on or off
+	// (PATCH /v1/pricing-rules/automations/{automationKey})
+	UpdatePricingAutomation(w http.ResponseWriter, r *http.Request, automationKey string, params UpdatePricingAutomationParams)
+	// AddRouteMargins Add or override the margin of one or more routes
+	// (POST /v1/pricing-rules/route-margins)
+	AddRouteMargins(w http.ResponseWriter, r *http.Request, params AddRouteMarginsParams)
 	// GetQuoteDetail Everything needed to audit one quote (split-screen audit).
 	// (GET /v1/quotes/{quoteId})
 	GetQuoteDetail(w http.ResponseWriter, r *http.Request, quoteID openapi_types.UUID, params GetQuoteDetailParams)
 	// GetQuotePdf The current quote version's rendered PDF (preview/download).
 	// (GET /v1/quotes/{quoteId}/pdf)
 	GetQuotePdf(w http.ResponseWriter, r *http.Request, quoteID openapi_types.UUID, params GetQuotePdfParams)
+	// ListNetRateTables Negotiated carrier rate tables (private, per organization)
+	// (GET /v1/rates/net-rate-tables)
+	ListNetRateTables(w http.ResponseWriter, r *http.Request, params ListNetRateTablesParams)
+	// GetRepairOverview Self-healing repair agent status, queue and session history
+	// (GET /v1/repairs/overview)
+	GetRepairOverview(w http.ResponseWriter, r *http.Request, params GetRepairOverviewParams)
 	// ReprocessRfq Reprocess a parked RFQ — resume the pipeline at its earliest missing checkpoint.
 	// (POST /v1/rfqs/{id}/reprocess)
 	ReprocessRfq(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params ReprocessRfqParams)
@@ -2009,6 +2476,47 @@ func (siw *ServerInterfaceWrapper) RejectQuote(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// GetConnectorOverview operation middleware
+func (siw *ServerInterfaceWrapper) GetConnectorOverview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetConnectorOverviewParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetConnectorOverview(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListInboxQuotes operation middleware
 func (siw *ServerInterfaceWrapper) ListInboxQuotes(w http.ResponseWriter, r *http.Request) {
 
@@ -2067,6 +2575,302 @@ func (siw *ServerInterfaceWrapper) ListInboxQuotes(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListInboxQuotes(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCompanyIdentity operation middleware
+func (siw *ServerInterfaceWrapper) GetCompanyIdentity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCompanyIdentityParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCompanyIdentity(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateCompanyIdentity operation middleware
+func (siw *ServerInterfaceWrapper) UpdateCompanyIdentity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateCompanyIdentityParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateCompanyIdentity(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveLetterheadLogo operation middleware
+func (siw *ServerInterfaceWrapper) RemoveLetterheadLogo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveLetterheadLogoParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveLetterheadLogo(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UploadLetterheadLogo operation middleware
+func (siw *ServerInterfaceWrapper) UploadLetterheadLogo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UploadLetterheadLogoParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UploadLetterheadLogo(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPricingRules operation middleware
+func (siw *ServerInterfaceWrapper) GetPricingRules(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetPricingRulesParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPricingRules(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdatePricingAutomation operation middleware
+func (siw *ServerInterfaceWrapper) UpdatePricingAutomation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "automationKey" -------------
+	var automationKey string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "automationKey", r.PathValue("automationKey"), &automationKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "automationKey", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdatePricingAutomationParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdatePricingAutomation(w, r, automationKey, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddRouteMargins operation middleware
+func (siw *ServerInterfaceWrapper) AddRouteMargins(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AddRouteMarginsParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddRouteMargins(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2167,6 +2971,88 @@ func (siw *ServerInterfaceWrapper) GetQuotePdf(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetQuotePdf(w, r, quoteID, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNetRateTables operation middleware
+func (siw *ServerInterfaceWrapper) ListNetRateTables(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListNetRateTablesParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNetRateTables(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRepairOverview operation middleware
+func (siw *ServerInterfaceWrapper) GetRepairOverview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetRepairOverviewParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRepairOverview(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2454,6 +3340,16 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/ops/quarantine", wrapper.ListOpsQuarantine)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/ops/connectors", wrapper.ListOpsConnectors)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/ops/healing", wrapper.ListOpsHealingSessions)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/rates/net-rate-tables", wrapper.ListNetRateTables)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/pricing-rules", wrapper.GetPricingRules)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/pricing-rules/route-margins", wrapper.AddRouteMargins)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/pricing-rules/automations/{automationKey}", wrapper.UpdatePricingAutomation)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/organization/identity", wrapper.GetCompanyIdentity)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/organization/identity", wrapper.UpdateCompanyIdentity)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/organization/identity/letterhead-logo", wrapper.RemoveLetterheadLogo)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/organization/identity/letterhead-logo", wrapper.UploadLetterheadLogo)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/connectors/overview", wrapper.GetConnectorOverview)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/repairs/overview", wrapper.GetRepairOverview)
 
 	return m
 }
@@ -3502,6 +4398,42 @@ func (response RejectQuote500JSONResponse) VisitRejectQuoteResponse(w http.Respo
 	return err
 }
 
+type GetConnectorOverviewRequestObject struct {
+	Params GetConnectorOverviewParams
+}
+
+type GetConnectorOverviewResponseObject interface {
+	VisitGetConnectorOverviewResponse(w http.ResponseWriter) error
+}
+
+type GetConnectorOverview200JSONResponse ConnectorOverview
+
+func (response GetConnectorOverview200JSONResponse) VisitGetConnectorOverviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetConnectorOverview401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetConnectorOverview401JSONResponse) VisitGetConnectorOverviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListInboxQuotesRequestObject struct {
 	Params ListInboxQuotesParams
 }
@@ -3576,6 +4508,319 @@ func (response ListInboxQuotes500JSONResponse) VisitListInboxQuotesResponse(w ht
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCompanyIdentityRequestObject struct {
+	Params GetCompanyIdentityParams
+}
+
+type GetCompanyIdentityResponseObject interface {
+	VisitGetCompanyIdentityResponse(w http.ResponseWriter) error
+}
+
+type GetCompanyIdentity200JSONResponse CompanyIdentity
+
+func (response GetCompanyIdentity200JSONResponse) VisitGetCompanyIdentityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCompanyIdentity401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetCompanyIdentity401JSONResponse) VisitGetCompanyIdentityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateCompanyIdentityRequestObject struct {
+	Params UpdateCompanyIdentityParams
+	Body   *UpdateCompanyIdentityJSONRequestBody
+}
+
+type UpdateCompanyIdentityResponseObject interface {
+	VisitUpdateCompanyIdentityResponse(w http.ResponseWriter) error
+}
+
+type UpdateCompanyIdentity200JSONResponse CompanyIdentity
+
+func (response UpdateCompanyIdentity200JSONResponse) VisitUpdateCompanyIdentityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateCompanyIdentity400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateCompanyIdentity400JSONResponse) VisitUpdateCompanyIdentityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateCompanyIdentity401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateCompanyIdentity401JSONResponse) VisitUpdateCompanyIdentityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveLetterheadLogoRequestObject struct {
+	Params RemoveLetterheadLogoParams
+}
+
+type RemoveLetterheadLogoResponseObject interface {
+	VisitRemoveLetterheadLogoResponse(w http.ResponseWriter) error
+}
+
+type RemoveLetterheadLogo200JSONResponse CompanyIdentity
+
+func (response RemoveLetterheadLogo200JSONResponse) VisitRemoveLetterheadLogoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveLetterheadLogo401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveLetterheadLogo401JSONResponse) VisitRemoveLetterheadLogoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadLetterheadLogoRequestObject struct {
+	Params UploadLetterheadLogoParams
+	Body   *multipart.Reader
+}
+
+type UploadLetterheadLogoResponseObject interface {
+	VisitUploadLetterheadLogoResponse(w http.ResponseWriter) error
+}
+
+type UploadLetterheadLogo200JSONResponse CompanyIdentity
+
+func (response UploadLetterheadLogo200JSONResponse) VisitUploadLetterheadLogoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadLetterheadLogo400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UploadLetterheadLogo400JSONResponse) VisitUploadLetterheadLogoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadLetterheadLogo401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UploadLetterheadLogo401JSONResponse) VisitUploadLetterheadLogoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPricingRulesRequestObject struct {
+	Params GetPricingRulesParams
+}
+
+type GetPricingRulesResponseObject interface {
+	VisitGetPricingRulesResponse(w http.ResponseWriter) error
+}
+
+type GetPricingRules200JSONResponse PricingRules
+
+func (response GetPricingRules200JSONResponse) VisitGetPricingRulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPricingRules401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetPricingRules401JSONResponse) VisitGetPricingRulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePricingAutomationRequestObject struct {
+	AutomationKey string `json:"automationKey"`
+	Params        UpdatePricingAutomationParams
+	Body          *UpdatePricingAutomationJSONRequestBody
+}
+
+type UpdatePricingAutomationResponseObject interface {
+	VisitUpdatePricingAutomationResponse(w http.ResponseWriter) error
+}
+
+type UpdatePricingAutomation200JSONResponse PricingAutomation
+
+func (response UpdatePricingAutomation200JSONResponse) VisitUpdatePricingAutomationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePricingAutomation401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdatePricingAutomation401JSONResponse) VisitUpdatePricingAutomationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePricingAutomation404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdatePricingAutomation404JSONResponse) VisitUpdatePricingAutomationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddRouteMarginsRequestObject struct {
+	Params AddRouteMarginsParams
+	Body   *AddRouteMarginsJSONRequestBody
+}
+
+type AddRouteMarginsResponseObject interface {
+	VisitAddRouteMarginsResponse(w http.ResponseWriter) error
+}
+
+type AddRouteMargins200JSONResponse PricingRules
+
+func (response AddRouteMargins200JSONResponse) VisitAddRouteMarginsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddRouteMargins400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AddRouteMargins400JSONResponse) VisitAddRouteMarginsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddRouteMargins401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AddRouteMargins401JSONResponse) VisitAddRouteMarginsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -3742,6 +4987,78 @@ func (response GetQuotePdf500JSONResponse) VisitGetQuotePdfResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNetRateTablesRequestObject struct {
+	Params ListNetRateTablesParams
+}
+
+type ListNetRateTablesResponseObject interface {
+	VisitListNetRateTablesResponse(w http.ResponseWriter) error
+}
+
+type ListNetRateTables200JSONResponse NetRateTablePage
+
+func (response ListNetRateTables200JSONResponse) VisitListNetRateTablesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNetRateTables401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListNetRateTables401JSONResponse) VisitListNetRateTablesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRepairOverviewRequestObject struct {
+	Params GetRepairOverviewParams
+}
+
+type GetRepairOverviewResponseObject interface {
+	VisitGetRepairOverviewResponse(w http.ResponseWriter) error
+}
+
+type GetRepairOverview200JSONResponse RepairOverview
+
+func (response GetRepairOverview200JSONResponse) VisitGetRepairOverviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRepairOverview401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetRepairOverview401JSONResponse) VisitGetRepairOverviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4168,15 +5485,45 @@ type StrictServerInterface interface {
 	// RejectQuote Reject a draft quote version — terminal refusal with a recorded reason.
 	// (POST /quotes/{id}/reject)
 	RejectQuote(ctx context.Context, request RejectQuoteRequestObject) (RejectQuoteResponseObject, error)
+	// GetConnectorOverview Shared public-data connectors, their health and the live repair
+	// (GET /v1/connectors/overview)
+	GetConnectorOverview(ctx context.Context, request GetConnectorOverviewRequestObject) (GetConnectorOverviewResponseObject, error)
 	// ListInboxQuotes Quotes in the inbox of the active organization.
 	// (GET /v1/inbox/quotes)
 	ListInboxQuotes(ctx context.Context, request ListInboxQuotesRequestObject) (ListInboxQuotesResponseObject, error)
+	// GetCompanyIdentity Company identity used on outgoing quote emails and the PDF letterhead
+	// (GET /v1/organization/identity)
+	GetCompanyIdentity(ctx context.Context, request GetCompanyIdentityRequestObject) (GetCompanyIdentityResponseObject, error)
+	// UpdateCompanyIdentity Update company data, primary color or signature
+	// (PATCH /v1/organization/identity)
+	UpdateCompanyIdentity(ctx context.Context, request UpdateCompanyIdentityRequestObject) (UpdateCompanyIdentityResponseObject, error)
+	// RemoveLetterheadLogo Remove the letterhead logo
+	// (DELETE /v1/organization/identity/letterhead-logo)
+	RemoveLetterheadLogo(ctx context.Context, request RemoveLetterheadLogoRequestObject) (RemoveLetterheadLogoResponseObject, error)
+	// UploadLetterheadLogo Upload the logo used on the PDF letterhead and outgoing emails (PNG, JPEG or SVG, up to 2 MB)
+	// (PUT /v1/organization/identity/letterhead-logo)
+	UploadLetterheadLogo(ctx context.Context, request UploadLetterheadLogoRequestObject) (UploadLetterheadLogoResponseObject, error)
+	// GetPricingRules General pricing parameters, margin per route and pricing automations
+	// (GET /v1/pricing-rules)
+	GetPricingRules(ctx context.Context, request GetPricingRulesRequestObject) (GetPricingRulesResponseObject, error)
+	// UpdatePricingAutomation Turn a pricing automation on or off
+	// (PATCH /v1/pricing-rules/automations/{automationKey})
+	UpdatePricingAutomation(ctx context.Context, request UpdatePricingAutomationRequestObject) (UpdatePricingAutomationResponseObject, error)
+	// AddRouteMargins Add or override the margin of one or more routes
+	// (POST /v1/pricing-rules/route-margins)
+	AddRouteMargins(ctx context.Context, request AddRouteMarginsRequestObject) (AddRouteMarginsResponseObject, error)
 	// GetQuoteDetail Everything needed to audit one quote (split-screen audit).
 	// (GET /v1/quotes/{quoteId})
 	GetQuoteDetail(ctx context.Context, request GetQuoteDetailRequestObject) (GetQuoteDetailResponseObject, error)
 	// GetQuotePdf The current quote version's rendered PDF (preview/download).
 	// (GET /v1/quotes/{quoteId}/pdf)
 	GetQuotePdf(ctx context.Context, request GetQuotePdfRequestObject) (GetQuotePdfResponseObject, error)
+	// ListNetRateTables Negotiated carrier rate tables (private, per organization)
+	// (GET /v1/rates/net-rate-tables)
+	ListNetRateTables(ctx context.Context, request ListNetRateTablesRequestObject) (ListNetRateTablesResponseObject, error)
+	// GetRepairOverview Self-healing repair agent status, queue and session history
+	// (GET /v1/repairs/overview)
+	GetRepairOverview(ctx context.Context, request GetRepairOverviewRequestObject) (GetRepairOverviewResponseObject, error)
 	// ReprocessRfq Reprocess a parked RFQ — resume the pipeline at its earliest missing checkpoint.
 	// (POST /v1/rfqs/{id}/reprocess)
 	ReprocessRfq(ctx context.Context, request ReprocessRfqRequestObject) (ReprocessRfqResponseObject, error)
@@ -4621,6 +5968,32 @@ func (sh *strictHandler) RejectQuote(w http.ResponseWriter, r *http.Request, id 
 	}
 }
 
+// GetConnectorOverview operation middleware
+func (sh *strictHandler) GetConnectorOverview(w http.ResponseWriter, r *http.Request, params GetConnectorOverviewParams) {
+	var request GetConnectorOverviewRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetConnectorOverview(ctx, request.(GetConnectorOverviewRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetConnectorOverview")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetConnectorOverviewResponseObject); ok {
+		if err := validResponse.VisitGetConnectorOverviewResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListInboxQuotes operation middleware
 func (sh *strictHandler) ListInboxQuotes(w http.ResponseWriter, r *http.Request, params ListInboxQuotesParams) {
 	var request ListInboxQuotesRequestObject
@@ -4640,6 +6013,217 @@ func (sh *strictHandler) ListInboxQuotes(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListInboxQuotesResponseObject); ok {
 		if err := validResponse.VisitListInboxQuotesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCompanyIdentity operation middleware
+func (sh *strictHandler) GetCompanyIdentity(w http.ResponseWriter, r *http.Request, params GetCompanyIdentityParams) {
+	var request GetCompanyIdentityRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetCompanyIdentity(ctx, request.(GetCompanyIdentityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCompanyIdentity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCompanyIdentityResponseObject); ok {
+		if err := validResponse.VisitGetCompanyIdentityResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateCompanyIdentity operation middleware
+func (sh *strictHandler) UpdateCompanyIdentity(w http.ResponseWriter, r *http.Request, params UpdateCompanyIdentityParams) {
+	var request UpdateCompanyIdentityRequestObject
+
+	request.Params = params
+
+	var body UpdateCompanyIdentityJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateCompanyIdentity(ctx, request.(UpdateCompanyIdentityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateCompanyIdentity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateCompanyIdentityResponseObject); ok {
+		if err := validResponse.VisitUpdateCompanyIdentityResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveLetterheadLogo operation middleware
+func (sh *strictHandler) RemoveLetterheadLogo(w http.ResponseWriter, r *http.Request, params RemoveLetterheadLogoParams) {
+	var request RemoveLetterheadLogoRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveLetterheadLogo(ctx, request.(RemoveLetterheadLogoRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveLetterheadLogo")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveLetterheadLogoResponseObject); ok {
+		if err := validResponse.VisitRemoveLetterheadLogoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UploadLetterheadLogo operation middleware
+func (sh *strictHandler) UploadLetterheadLogo(w http.ResponseWriter, r *http.Request, params UploadLetterheadLogoParams) {
+	var request UploadLetterheadLogoRequestObject
+
+	request.Params = params
+
+	if reader, err := r.MultipartReader(); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode multipart body: %w", err))
+		return
+	} else {
+		request.Body = reader
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UploadLetterheadLogo(ctx, request.(UploadLetterheadLogoRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UploadLetterheadLogo")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UploadLetterheadLogoResponseObject); ok {
+		if err := validResponse.VisitUploadLetterheadLogoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPricingRules operation middleware
+func (sh *strictHandler) GetPricingRules(w http.ResponseWriter, r *http.Request, params GetPricingRulesParams) {
+	var request GetPricingRulesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetPricingRules(ctx, request.(GetPricingRulesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPricingRules")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPricingRulesResponseObject); ok {
+		if err := validResponse.VisitGetPricingRulesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdatePricingAutomation operation middleware
+func (sh *strictHandler) UpdatePricingAutomation(w http.ResponseWriter, r *http.Request, automationKey string, params UpdatePricingAutomationParams) {
+	var request UpdatePricingAutomationRequestObject
+
+	request.AutomationKey = automationKey
+	request.Params = params
+
+	var body UpdatePricingAutomationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdatePricingAutomation(ctx, request.(UpdatePricingAutomationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdatePricingAutomation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdatePricingAutomationResponseObject); ok {
+		if err := validResponse.VisitUpdatePricingAutomationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddRouteMargins operation middleware
+func (sh *strictHandler) AddRouteMargins(w http.ResponseWriter, r *http.Request, params AddRouteMarginsParams) {
+	var request AddRouteMarginsRequestObject
+
+	request.Params = params
+
+	var body AddRouteMarginsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddRouteMargins(ctx, request.(AddRouteMarginsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddRouteMargins")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddRouteMarginsResponseObject); ok {
+		if err := validResponse.VisitAddRouteMarginsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -4694,6 +6278,58 @@ func (sh *strictHandler) GetQuotePdf(w http.ResponseWriter, r *http.Request, quo
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetQuotePdfResponseObject); ok {
 		if err := validResponse.VisitGetQuotePdfResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListNetRateTables operation middleware
+func (sh *strictHandler) ListNetRateTables(w http.ResponseWriter, r *http.Request, params ListNetRateTablesParams) {
+	var request ListNetRateTablesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListNetRateTables(ctx, request.(ListNetRateTablesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNetRateTables")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNetRateTablesResponseObject); ok {
+		if err := validResponse.VisitListNetRateTablesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRepairOverview operation middleware
+func (sh *strictHandler) GetRepairOverview(w http.ResponseWriter, r *http.Request, params GetRepairOverviewParams) {
+	var request GetRepairOverviewRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRepairOverview(ctx, request.(GetRepairOverviewRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRepairOverview")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRepairOverviewResponseObject); ok {
+		if err := validResponse.VisitGetRepairOverviewResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
