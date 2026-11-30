@@ -8,8 +8,10 @@ package carrier
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/aiengine"
+	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/pricing"
 )
 
 // Searcher is the narrow ai-engine slice the live binding consumes —
@@ -43,8 +45,9 @@ func (f *LiveFetcher) Source() string { return SourceLive }
 
 // FetchOffer runs the provisional search: the normalized request travels
 // as correlation_id + route/equipment/count/date — never organization_id
-// (rule 2). A null offer key is NO_OFFER; everything else hands the raw
-// bytes up for the caller's ValidateOffer pass (rule 6).
+// (rule 2). A null offer key is NO_OFFER; a live offer must carry
+// amount_basis PER_CONTAINER before the result is handed up raw for the
+// caller's ValidateOffer pass (rule 6).
 func (f *LiveFetcher) FetchOffer(ctx context.Context, req Request) (*Result, error) {
 	res, err := f.searcher.SearchCarrierOffer(ctx, aiengine.CarrierOfferSearchRequest{
 		CorrelationID:   req.CorrelationID,
@@ -60,5 +63,29 @@ func (f *LiveFetcher) FetchOffer(ctx context.Context, req Request) (*Result, err
 	if res == nil {
 		return &Result{}, nil
 	}
+	if err := checkLiveAmountBasis(res.Offer); err != nil {
+		return nil, err
+	}
 	return &Result{Offer: res.Offer, OfferReference: res.OfferReference}, nil
+}
+
+// checkLiveAmountBasis fails closed on a live offer missing the
+// PER_CONTAINER marker: an unmarked payload could be a legacy shipment
+// total and would silently undercount at pricing. ValidateOffer stays
+// generic — it keeps accepting unmarked payloads for MIRROR and
+// historical rows.
+func checkLiveAmountBasis(raw json.RawMessage) error {
+	if IsNoOfferPayload(raw) {
+		return nil
+	}
+	if len(raw) > maxOfferBytes {
+		return &OfferViolation{Detail: "LIVE offer exceeds size bound"}
+	}
+	var offer struct {
+		AmountBasis pricing.OfferAmountBasis `json:"amount_basis"`
+	}
+	if err := json.Unmarshal(raw, &offer); err != nil || offer.AmountBasis != pricing.OfferAmountPerContainer {
+		return &OfferViolation{Detail: "LIVE offer requires amount_basis PER_CONTAINER"}
+	}
+	return nil
 }

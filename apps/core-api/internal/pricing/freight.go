@@ -243,10 +243,21 @@ func freightCategory(m Modal) ChargeCategory {
 }
 
 // freightNet is the FCL candidate's source-currency net: tariffs rate
-// per equipment unit, offer charges arrive already totalled. AIR nets
-// (per-kg and per-ladder) are computed in airbreaks.go.
+// per equipment unit. AIR nets (per-kg and per-ladder) are computed in
+// airbreaks.go; offer charge nets go through offerNet.
 func freightNet(in Input, r TariffCandidate) decimal.Decimal {
 	return r.NetAmount.Mul(decimal.NewFromInt(int64(in.ContainerCount)))
+}
+
+// offerNet scales an offer charge to the shipment level: a
+// PER_CONTAINER-marked amount extends by the request's container count
+// exactly once here; an unmarked (legacy) amount is already a shipment
+// total and passes through.
+func offerNet(in Input, o *CarrierOffer, amount decimal.Decimal) decimal.Decimal {
+	if o.AmountBasis == OfferAmountPerContainer {
+		return amount.Mul(decimal.NewFromInt(int64(in.ContainerCount)))
+	}
+	return amount
 }
 
 func freightDesc(r TariffCandidate) string {
@@ -269,7 +280,7 @@ func offerFreightCands(in Input, o *CarrierOffer, fxr *fxResolver) []candLine {
 			offerID: idPtr(o.ID),
 			ccy:     ch.Currency,
 			carrier: true,
-			net:     ch.Amount,
+			net:     offerNet(in, o, ch.Amount),
 		}
 		if !priceCand(&c, fxr) {
 			continue

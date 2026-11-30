@@ -201,7 +201,11 @@ func writeOffer(b *strings.Builder, o *CarrierOffer) {
 		b.WriteString("null")
 		return
 	}
-	b.WriteString("{\"carrier\":" + js(o.Carrier))
+	b.WriteString("{")
+	if o.AmountBasis != "" {
+		b.WriteString("\"amount_basis\":" + js(string(o.AmountBasis)) + ",")
+	}
+	b.WriteString("\"carrier\":" + js(o.Carrier))
 	b.WriteString(",\"charges\":[")
 	for i, c := range o.Charges {
 		if i > 0 {

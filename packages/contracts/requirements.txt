@@ -3,3 +3,5 @@
 # rule in AGENTS.md, versions settled months before this pin.
 jsonschema==4.26.0
 referencing==0.37.0
+openapi-schema-validator==0.9.0
+PyYAML==6.0.4
