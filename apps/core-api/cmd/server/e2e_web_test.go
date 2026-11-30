@@ -370,6 +370,9 @@ func (r *e2eRig) e2eAssertPdf(t *testing.T, c *http.Client, org, rfq uuid.UUID) 
 	assert.Equal(t, "application/pdf", resp.Header.Get("Content-Type"))
 	assert.Contains(t, resp.Header.Get("Content-Disposition"), "inline; filename=")
 	assert.Contains(t, resp.Header.Get("Content-Disposition"), ".pdf")
+	assert.Equal(t, "private, no-store", resp.Header.Get("Cache-Control"),
+		"cookie-authenticated bytes must never sit in a shared cache")
+	assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
 }
 
 // e2eAssertPdf404 asserts the binary route answers a foreign RFQ id with
@@ -406,6 +409,10 @@ func (r *e2eRig) e2eAssertAttachmentContent(t *testing.T, c *http.Client, org, r
 	assert.Equal(t, []byte("pdf-ish"), body)
 	assert.Equal(t, "application/pdf", resp.Header.Get("Content-Type"))
 	assert.Equal(t, `inline; filename="spec.pdf"`, resp.Header.Get("Content-Disposition"))
+	assert.Equal(t, "sandbox", resp.Header.Get("Content-Security-Policy"),
+		"attacker-controlled inline bytes must never execute script in the core-api origin")
+	assert.Equal(t, "private, no-store", resp.Header.Get("Cache-Control"))
+	assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
 }
 
 // e2eApproveQuote posts the approval and asserts the stored-stamp body

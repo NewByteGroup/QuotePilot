@@ -70,6 +70,10 @@ func TestQuotePdfStreamsPinnedRender(t *testing.T) {
 	assert.Equal(t, pdfFixture, body, "the response must be the stored bytes verbatim")
 	assert.Equal(t, "application/pdf", rec.Header().Get("Content-Type"))
 	assert.Equal(t, `inline; filename="ACME-2026-0042.pdf"`, rec.Header().Get("Content-Disposition"))
+	assert.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"),
+		"cookie-authenticated bytes must never sit in a shared cache")
+	assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"),
+		"the declared pdf media type is authoritative")
 }
 
 // TestQuotePdfServesLatestVersion: several versions exist — the bytes are
@@ -237,6 +241,12 @@ func TestAttachmentContentStreams(t *testing.T) {
 	assert.Equal(t, pngBytes, body, "the response must be the stored bytes verbatim")
 	assert.Equal(t, "image/png", rec.Header().Get("Content-Type"), "the stored mime type leads")
 	assert.Equal(t, `inline; filename="chart.png"`, rec.Header().Get("Content-Disposition"))
+	assert.Equal(t, "sandbox", rec.Header().Get("Content-Security-Policy"),
+		"attacker-controlled inline bytes must never execute script in the core-api origin")
+	assert.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"),
+		"cookie-authenticated bytes must never sit in a shared cache")
+	assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"),
+		"the stored mime type is authoritative — no sniffing it into something scriptable")
 }
 
 // TestAttachmentContentNullMime: a NULL mime_type falls back to
@@ -259,6 +269,9 @@ func TestAttachmentContentNullMime(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, "application/octet-stream", rec.Header().Get("Content-Type"))
 	assert.Equal(t, `inline; filename="data.bin"`, rec.Header().Get("Content-Disposition"))
+	assert.Equal(t, "sandbox", rec.Header().Get("Content-Security-Policy"))
+	assert.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
+	assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
 }
 
 // TestAttachmentContent404s: every miss shape is the same uniform 404 —

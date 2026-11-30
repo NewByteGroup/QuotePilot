@@ -2099,6 +2099,10 @@ export interface operations {
                 headers: {
                     /** @description `inline; filename="<quote_number>.pdf"` — the quote number, RFC 6266-quoted. */
                     "Content-Disposition"?: string;
+                    /** @description `private, no-store` — cookie-authenticated bytes are otherwise heuristically cacheable by shared caches. */
+                    "Cache-Control"?: string;
+                    /** @description `nosniff` — the declared pdf media type is authoritative. */
+                    "X-Content-Type-Options"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2143,6 +2147,12 @@ export interface operations {
                 headers: {
                     /** @description `inline` with the original filename, RFC 6266/5987-encoded. */
                     "Content-Disposition"?: string;
+                    /** @description `private, no-store` — cookie-authenticated bytes are otherwise heuristically cacheable by shared caches. */
+                    "Cache-Control"?: string;
+                    /** @description `nosniff` — the stored mime type is authoritative; the browser must not second-guess it into something scriptable. */
+                    "X-Content-Type-Options"?: string;
+                    /** @description `sandbox` — inline HTML/SVG must never execute script in the core-api origin where the session cookies are first-party. */
+                    "Content-Security-Policy"?: string;
                     [name: string]: unknown;
                 };
                 content: {

@@ -71,12 +71,28 @@ func (e *Endpoints) GetQuotePdf(ctx context.Context, req authapi.GetQuotePdfRequ
 		return nil, fmt.Errorf("webapi: quote pdf: object %q: %w", pin.key, err)
 	}
 	disposition := contentDispositionInline(pin.quoteNumber + ".pdf")
+	cacheControl, noSniff := binaryCacheControl, binaryNoSniff
 	return authapi.GetQuotePdf200ApplicationPdfResponse{
 		Body:          bytes.NewReader(body),
 		ContentLength: int64(len(body)),
-		Headers:       authapi.GetQuotePdf200ResponseHeaders{ContentDisposition: &disposition},
+		Headers: authapi.GetQuotePdf200ResponseHeaders{
+			ContentDisposition:  &disposition,
+			CacheControl:        &cacheControl,
+			XContentTypeOptions: &noSniff,
+		},
 	}, nil
 }
+
+// binaryCacheControl and binaryNoSniff are the hardening headers every
+// binary 200 carries, declared in the contract for both routes: the bytes
+// are cookie-authenticated tenant content, so a shared cache must never
+// store them (a 200 is otherwise heuristically cacheable), and the
+// declared or stored media type is authoritative — the browser must not
+// sniff attacker-controlled bytes into something scriptable.
+const (
+	binaryCacheControl = "private, no-store"
+	binaryNoSniff      = "nosniff"
+)
 
 // pdfPin is the latest version's render slice: the quote number the
 // preview filename carries and the storage key the render pinned. key is
@@ -210,6 +226,8 @@ func (r attachmentContentResponse) VisitGetRfqAttachmentContentResponse(w http.R
 	w.Header().Set("Content-Type", r.contentType)
 	w.Header().Set("Content-Disposition", contentDispositionInline(r.filename))
 	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("Cache-Control", binaryCacheControl)
+	w.Header().Set("X-Content-Type-Options", binaryNoSniff)
 	if len(r.body) != 0 {
 		w.Header().Set("Content-Length", fmt.Sprint(len(r.body)))
 	}
