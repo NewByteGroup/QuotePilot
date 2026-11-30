@@ -77,9 +77,10 @@ type Fetcher interface {
 // CarrierOffer minus id — loadLatestOffer supplies the row id at read
 // time). The same struct decodes the wire payload ValidateOffer bounds.
 type OfferPayload struct {
-	Carrier   string                `json:"carrier"`
-	Charges   []pricing.OfferCharge `json:"charges"`
-	ExpiresAt time.Time             `json:"expires_at"`
+	AmountBasis pricing.OfferAmountBasis `json:"amount_basis,omitempty"`
+	Carrier     string                   `json:"carrier"`
+	Charges     []pricing.OfferCharge    `json:"charges"`
+	ExpiresAt   time.Time                `json:"expires_at"`
 }
 
 // IsNoOfferPayload reports whether the raw offer key is absent, empty or

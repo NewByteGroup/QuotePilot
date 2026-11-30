@@ -9,7 +9,9 @@ route answers an explicit configuration error, never a fabricated offer.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+from pathlib import Path
 
 import httpx
 import pytest
@@ -20,7 +22,6 @@ from connectors.carrier_offers import (
     CarrierOfferSearchResponse,
 )
 from server.app import create_app
-from tests.helpers import fixture_json
 
 TOKEN = "test-service-token"
 PREVIOUS = "previous-service-token"
@@ -51,10 +52,19 @@ class FailingProvider:
         raise RuntimeError("private carrier credential detail")
 
 
+_OFFER_FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / "packages/contracts/fixtures/carrier_offer_response.json"
+)
+
+
+def _success_fixture() -> dict[str, object]:
+    payload: dict[str, object] = json.loads(_OFFER_FIXTURE.read_text(encoding="utf-8"))
+    return payload
+
+
 def success_response() -> CarrierOfferSearchResponse:
-    return CarrierOfferSearchResponse.model_validate(
-        fixture_json("carrier_offer_wire", "quote_response.json")
-    )
+    return CarrierOfferSearchResponse.model_validate(_success_fixture())
 
 
 def search_request() -> dict[str, object]:
@@ -106,7 +116,7 @@ def test_search_returns_fixture_offer_verbatim() -> None:
     provider = FakeProvider(success_response())
     response = post_search(search_request(), provider=provider)
     assert response.status_code == 200
-    assert response.json() == fixture_json("carrier_offer_wire", "quote_response.json")
+    assert response.json() == _success_fixture()
     amount = response.json()["offer"]["charges"][0]["amount"]
     assert amount == "900.1234567890123456789" and isinstance(amount, str)
     assert provider.received is not None

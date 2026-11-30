@@ -129,7 +129,12 @@ def _normalize_offer(
     if charges is None:
         return None
     return CarrierOfferSearchResponse(
-        offer=CarrierOffer(carrier="CMA_CGM", charges=charges, expires_at=expiry),
+        offer=CarrierOffer(
+            amount_basis="PER_CONTAINER",
+            carrier="CMA_CGM",
+            charges=charges,
+            expires_at=expiry,
+        ),
         offer_reference=reference,
     )
 

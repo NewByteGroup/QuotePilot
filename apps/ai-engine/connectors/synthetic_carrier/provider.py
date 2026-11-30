@@ -125,6 +125,7 @@ def _build_response(
     reference = sha256(f"{rate_key}|{request.quantity}".encode("ascii")).hexdigest()
     return CarrierOfferSearchResponse(
         offer=CarrierOffer(
+            amount_basis="PER_CONTAINER",
             carrier="MIRROR",
             charges=_charges(request.equipment_or_unit, digest),
             expires_at=_expires_at(request.ready_date),

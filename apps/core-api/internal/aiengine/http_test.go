@@ -22,6 +22,7 @@ import (
 
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/aiengine"
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/carrier"
+	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/pricing"
 )
 
 // fakeEngineServer records the request (method, path, auth headers,
@@ -159,7 +160,7 @@ func TestHTTPParseAttachment(t *testing.T) {
 // the no-offer shape.
 func TestHTTPSearchCarrierOffer(t *testing.T) {
 	srv := newFakeEngine(t, 200, nil)
-	wire, err := os.ReadFile("../../../../apps/ai-engine/tests/fixtures/carrier_offer_wire/quote_response.json")
+	wire, err := os.ReadFile("../../../../packages/contracts/fixtures/carrier_offer_response.json")
 	require.NoError(t, err)
 	srv.rawResp = string(wire)
 	c := newClient(srv)
@@ -182,11 +183,22 @@ func TestHTTPSearchCarrierOffer(t *testing.T) {
 	// decimal-string amount must survive decoding without precision loss.
 	payload, err := carrier.ValidateOffer(res.Offer)
 	require.NoError(t, err)
+	assert.Equal(t, pricing.OfferAmountPerContainer, payload.AmountBasis)
 	assert.Equal(t, "CMA_CGM", payload.Carrier)
 	require.Len(t, payload.Charges, 1)
 	assert.Equal(t, "900.1234567890123456789", payload.Charges[0].Amount.String())
 	assert.Equal(t, "USD", payload.Charges[0].Currency)
 	assert.False(t, payload.ExpiresAt.IsZero())
+
+	// The wire really carries a JSON string amount, not a number.
+	var raw struct {
+		Charges []struct {
+			Amount string `json:"amount"`
+		} `json:"charges"`
+	}
+	require.NoError(t, json.Unmarshal(res.Offer, &raw))
+	require.Len(t, raw.Charges, 1)
+	assert.Equal(t, "900.1234567890123456789", raw.Charges[0].Amount)
 }
 
 // TestHTTPSearchCarrierOfferNoOffer: the wire's null offer decodes to

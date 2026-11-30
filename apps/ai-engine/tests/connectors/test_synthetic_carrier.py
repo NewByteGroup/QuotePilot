@@ -61,6 +61,7 @@ def test_search_matrix_returns_deterministic_wire_shaped_offers(
     )
     response = search(request_for(origin, dest, equipment_or_unit=equipment))
     assert response.offer is not None
+    assert response.offer.amount_basis == "PER_CONTAINER"
     assert response.offer_reference is not None
     assert response.offer_reference.startswith("MIR-")
     assert response.offer.expires_at == datetime(2026, 12, 28, tzinfo=UTC)

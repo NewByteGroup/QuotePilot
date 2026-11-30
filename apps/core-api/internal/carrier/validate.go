@@ -55,6 +55,9 @@ func ValidateOffer(raw json.RawMessage) (*OfferPayload, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, &OfferViolation{Detail: fmt.Sprintf("decode: %s", err)}
 	}
+	if p.AmountBasis != "" && p.AmountBasis != pricing.OfferAmountPerContainer {
+		return nil, &OfferViolation{Detail: "unsupported amount_basis"}
+	}
 	if strings.TrimSpace(p.Carrier) == "" {
 		return nil, &OfferViolation{Detail: "carrier is required"}
 	}

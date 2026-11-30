@@ -1,5 +1,6 @@
 {
   "offer": {
+    "amount_basis": "PER_CONTAINER",
     "carrier": "CMA_CGM",
     "charges": [
       {
