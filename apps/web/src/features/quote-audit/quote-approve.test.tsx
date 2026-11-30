@@ -109,7 +109,6 @@ describe('Quote approval and send (#115)', () => {
     const approveButton = await screen.findByRole('button', { name: 'Aprovar e enviar' })
     expect(approveButton).toBeDisabled()
     expect(screen.getByText(explanation)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Reprovar' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Editar valores' })).toBeDisabled()
   })
 
