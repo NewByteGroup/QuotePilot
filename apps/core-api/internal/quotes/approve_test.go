@@ -56,7 +56,7 @@ type approveRig struct {
 }
 
 // newApproveRig builds the whole chain: auth.NewServer (which routes the
-// approve path through the QuoteApprover delegate) behind the three
+// approve path through the Quotes delegate) behind the three
 // middlewares. The River client is insert-only — the staged quote_send job
 // lands in river_job inside the tenant tx and just sits there.
 func newApproveRig(t *testing.T, db *tenantdb.DB) *approveRig {
@@ -73,7 +73,7 @@ func newApproveRig(t *testing.T, db *tenantdb.DB) *approveRig {
 		platform.NewLimiter(platform.LoginIPCapacity, platform.LimitWindow, time.Now),
 		platform.NewLimiter(platform.LoginEmailCapacity, platform.LimitWindow, time.Now),
 		time.Now)
-	endpoints.Approver = quotes.NewEndpoints(db, inserter)
+	endpoints.Quotes = quotes.NewEndpoints(db, inserter)
 	server := platform.Authenticate(cfg)(
 		platform.ResolveTenant(store)(
 			platform.RequireRole(platform.RoleOwner, platform.RoleAdmin, platform.RolePricingAnalyst)(
@@ -301,7 +301,29 @@ func TestApproveSupersededRefused(t *testing.T) {
 
 	rec := rig.postApprove(t, user, org, quote)
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
-	assert.JSONEq(t, `{"error":"quote_superseded","message":"this quote version was superseded — approve the latest version"}`, rec.Body.String())
+	assert.JSONEq(t, `{"error":"quote_superseded","message":"this quote version was superseded — act on the latest version"}`, rec.Body.String())
+
+	q := loadQuote(t, db, org, quote)
+	assert.Nil(t, q.ApprovedAt, "a refused approve writes nothing")
+	assert.Equal(t, 0, sendJobs(t, db, quote))
+}
+
+// TestApproveRejectedRefused: a REJECTED version is terminal history —
+// rejection (migration 0021) can never be approved back to life, so the
+// version answers the shared not-a-draft 409 and nothing stamps or
+// enqueues.
+func TestApproveRejectedRefused(t *testing.T) {
+	db := testenv.Open(t)
+	rig := newApproveRig(t, db)
+	org := uuid.New()
+	testenv.SeedOrganization(t, org, "approve-rej")
+	user := seedUser(t)
+	seedMembership(t, org, user, platform.RolePricingAnalyst)
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "REJECTED", pricingJSON(t, 100, 115), renderedKey(org))
+
+	rec := rig.postApprove(t, user, org, quote)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	assert.JSONEq(t, `{"error":"quote_not_draft","message":"this quote version is not an unapproved draft — rejected, approved and sent versions are read-only history"}`, rec.Body.String())
 
 	q := loadQuote(t, db, org, quote)
 	assert.Nil(t, q.ApprovedAt, "a refused approve writes nothing")

@@ -101,12 +101,14 @@ const (
 	ErrorCodeMissingOrganization ErrorCode = "missing_organization"
 	ErrorCodeNegativeMargin      ErrorCode = "negative_margin"
 	ErrorCodeNotFound            ErrorCode = "not_found"
+	ErrorCodeQuoteNotDraft       ErrorCode = "quote_not_draft"
 	ErrorCodeQuoteNotRendered    ErrorCode = "quote_not_rendered"
 	ErrorCodeQuoteSuperseded     ErrorCode = "quote_superseded"
 	ErrorCodeRateLimited         ErrorCode = "rate_limited"
 	ErrorCodeRfqBusy             ErrorCode = "rfq_busy"
 	ErrorCodeRfqNotParked        ErrorCode = "rfq_not_parked"
 	ErrorCodeUnauthenticated     ErrorCode = "unauthenticated"
+	ErrorCodeValidationFailed    ErrorCode = "validation_failed"
 )
 
 // Valid indicates whether the value is a known member of the ErrorCode enum.
@@ -124,6 +126,8 @@ func (e ErrorCode) Valid() bool {
 		return true
 	case ErrorCodeNotFound:
 		return true
+	case ErrorCodeQuoteNotDraft:
+		return true
 	case ErrorCodeQuoteNotRendered:
 		return true
 	case ErrorCodeQuoteSuperseded:
@@ -135,6 +139,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeRfqNotParked:
 		return true
 	case ErrorCodeUnauthenticated:
+		return true
+	case ErrorCodeValidationFailed:
 		return true
 	default:
 		return false
@@ -313,6 +319,7 @@ func (e QuoteSendState) Valid() bool {
 const (
 	APPROVEDSENT QuoteStatus = "APPROVED_SENT"
 	DRAFT        QuoteStatus = "DRAFT"
+	REJECTED     QuoteStatus = "REJECTED"
 	SUPERSEDED   QuoteStatus = "SUPERSEDED"
 )
 
@@ -322,6 +329,8 @@ func (e QuoteStatus) Valid() bool {
 	case APPROVEDSENT:
 		return true
 	case DRAFT:
+		return true
+	case REJECTED:
 		return true
 	case SUPERSEDED:
 		return true
@@ -489,9 +498,12 @@ type ApproveQuoteResponse struct {
 	// ID Quote version UUID.
 	ID string `json:"id"`
 
-	// Status Mirrors the `app.quote_status` enum (migration 0002). Approval
-	// leaves the version `DRAFT` — the send worker flips it to
-	// `APPROVED_SENT`; `SUPERSEDED` arrives only through recalculation.
+	// Status Mirrors the `app.quote_status` enum (migration 0002; `REJECTED`
+	// arrived with migration 0021). Approval leaves the version `DRAFT`
+	// — the send worker flips it to `APPROVED_SENT`; `SUPERSEDED`
+	// arrives only through recalculation or a sell-amount edit;
+	// `REJECTED` is the terminal analyst refusal of POST
+	// /quotes/{id}/reject.
 	Status QuoteStatus `json:"status"`
 }
 
@@ -527,7 +539,13 @@ type Error struct {
 	// are the conflict refusals of quote approval (spec 2026-11-11
 	// section 4) — the last is the recoverable one: the version's PDF
 	// has not landed yet, so the client may retry once the render
-	// finishes. `rfq_not_parked` is the permanent conflict refusal of
+	// finishes; `quote_not_draft` is the conflict refusal the quote
+	// actions share for a version that is no longer an unapproved
+	// DRAFT — approved, sent or rejected versions are read-only
+	// history (issue #123); `validation_failed` carries the semantic
+	// 422s a well-formed JSON body can still fail (an empty reject
+	// reason, an unknown `line_item_id`, a negative or sub-cent
+	// amount); `rfq_not_parked` is the permanent conflict refusal of
 	// RFQ reprocess — the RFQ is not in a reprocessable state (its
 	// current status rides the 409 body alongside the code).
 	// `rfq_busy` is the transient one — a live worker holds the
@@ -552,7 +570,13 @@ type Error struct {
 // are the conflict refusals of quote approval (spec 2026-11-11
 // section 4) — the last is the recoverable one: the version's PDF
 // has not landed yet, so the client may retry once the render
-// finishes. `rfq_not_parked` is the permanent conflict refusal of
+// finishes; `quote_not_draft` is the conflict refusal the quote
+// actions share for a version that is no longer an unapproved
+// DRAFT — approved, sent or rejected versions are read-only
+// history (issue #123); `validation_failed` carries the semantic
+// 422s a well-formed JSON body can still fail (an empty reject
+// reason, an unknown `line_item_id`, a negative or sub-cent
+// amount); `rfq_not_parked` is the permanent conflict refusal of
 // RFQ reprocess — the RFQ is not in a reprocessable state (its
 // current status rides the 409 body alongside the code).
 // `rfq_busy` is the transient one — a live worker holds the
@@ -961,10 +985,42 @@ type QuoteEmail struct {
 // (a completed job whose bookkeeping drifted lands here too).
 type QuoteSendState string
 
-// QuoteStatus Mirrors the `app.quote_status` enum (migration 0002). Approval
-// leaves the version `DRAFT` — the send worker flips it to
-// `APPROVED_SENT`; `SUPERSEDED` arrives only through recalculation.
+// QuoteStatus Mirrors the `app.quote_status` enum (migration 0002; `REJECTED`
+// arrived with migration 0021). Approval leaves the version `DRAFT`
+// — the send worker flips it to `APPROVED_SENT`; `SUPERSEDED`
+// arrives only through recalculation or a sell-amount edit;
+// `REJECTED` is the terminal analyst refusal of POST
+// /quotes/{id}/reject.
 type QuoteStatus string
+
+// RejectQuoteRequest defines model for RejectQuoteRequest.
+type RejectQuoteRequest struct {
+	// Reason Required free-text refusal cause — persisted verbatim on the
+	// version's `rejection_reason` and inside the `quote.rejected`
+	// audit row. Whitespace-only fails like the empty string: the
+	// stored reason must be readable (422 `validation_failed`).
+	Reason string `json:"reason"`
+}
+
+// RejectQuoteResponse defines model for RejectQuoteResponse.
+type RejectQuoteResponse struct {
+	// ID Quote version UUID.
+	ID string `json:"id"`
+
+	// RejectedAt Timestamp the first rejection stamped.
+	RejectedAt time.Time `json:"rejected_at"`
+
+	// RejectedByUserID User UUID of the rejecting analyst.
+	RejectedByUserID string `json:"rejected_by_user_id"`
+
+	// Status Mirrors the `app.quote_status` enum (migration 0002; `REJECTED`
+	// arrived with migration 0021). Approval leaves the version `DRAFT`
+	// — the send worker flips it to `APPROVED_SENT`; `SUPERSEDED`
+	// arrives only through recalculation or a sell-amount edit;
+	// `REJECTED` is the terminal analyst refusal of POST
+	// /quotes/{id}/reject.
+	Status QuoteStatus `json:"status"`
+}
 
 // ReprocessConflict defines model for ReprocessConflict.
 type ReprocessConflict struct {
@@ -977,7 +1033,13 @@ type ReprocessConflict struct {
 	// are the conflict refusals of quote approval (spec 2026-11-11
 	// section 4) — the last is the recoverable one: the version's PDF
 	// has not landed yet, so the client may retry once the render
-	// finishes. `rfq_not_parked` is the permanent conflict refusal of
+	// finishes; `quote_not_draft` is the conflict refusal the quote
+	// actions share for a version that is no longer an unapproved
+	// DRAFT — approved, sent or rejected versions are read-only
+	// history (issue #123); `validation_failed` carries the semantic
+	// 422s a well-formed JSON body can still fail (an empty reject
+	// reason, an unknown `line_item_id`, a negative or sub-cent
+	// amount); `rfq_not_parked` is the permanent conflict refusal of
 	// RFQ reprocess — the RFQ is not in a reprocessable state (its
 	// current status rides the 409 body alongside the code).
 	// `rfq_busy` is the transient one — a live worker holds the
@@ -1241,6 +1303,9 @@ type RateLimited = Error
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
 
+// UnprocessableEntity defines model for UnprocessableEntity.
+type UnprocessableEntity = Error
+
 // PostAuthLogin200JSONResponseBody defines parameters for PostAuthLogin.
 type PostAuthLogin200JSONResponseBody struct {
 	union json.RawMessage
@@ -1267,6 +1332,16 @@ type ListOpsQuarantineParams struct {
 
 // ApproveQuoteParams defines parameters for ApproveQuote.
 type ApproveQuoteParams struct {
+	// XOrganizationID Organization the request scopes to — required by the middleware, not
+	// the binding layer (an absent value reaches ResolveTenant as empty and
+	// gets the 400 {"error":"missing_organization"} only after
+	// authentication). Also part of the CSRF posture, since a cross-site
+	// form cannot set headers (ADR-005 section 4).
+	XOrganizationID *OrganizationIDHeader `json:"X-Organization-Id,omitempty"`
+}
+
+// RejectQuoteParams defines parameters for RejectQuote.
+type RejectQuoteParams struct {
 	// XOrganizationID Organization the request scopes to — required by the middleware, not
 	// the binding layer (an absent value reaches ResolveTenant as empty and
 	// gets the 400 {"error":"missing_organization"} only after
@@ -1322,6 +1397,9 @@ type PostAuthPasswordResetJSONRequestBody = PasswordResetRequest
 
 // PostAuthSessionJSONRequestBody defines body for PostAuthSession for application/json ContentType.
 type PostAuthSessionJSONRequestBody = SessionRequest
+
+// RejectQuoteJSONRequestBody defines body for RejectQuote for application/json ContentType.
+type RejectQuoteJSONRequestBody = RejectQuoteRequest
 
 // SwitchOrganizationJSONRequestBody defines body for SwitchOrganization for application/json ContentType.
 type SwitchOrganizationJSONRequestBody = SwitchOrganizationRequest
@@ -1426,6 +1504,9 @@ type ServerInterface interface {
 	// ApproveQuote Approve a quote version — releases the send job.
 	// (POST /quotes/{id}/approve)
 	ApproveQuote(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params ApproveQuoteParams)
+	// RejectQuote Reject a draft quote version — terminal refusal with a recorded reason.
+	// (POST /quotes/{id}/reject)
+	RejectQuote(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params RejectQuoteParams)
 	// ListInboxQuotes Quotes in the inbox of the active organization.
 	// (GET /v1/inbox/quotes)
 	ListInboxQuotes(w http.ResponseWriter, r *http.Request, params ListInboxQuotesParams)
@@ -1706,6 +1787,56 @@ func (siw *ServerInterfaceWrapper) ApproveQuote(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ApproveQuote(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RejectQuote operation middleware
+func (siw *ServerInterfaceWrapper) RejectQuote(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RejectQuoteParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Organization-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Organization-Id")]; found {
+		var XOrganizationID OrganizationIDHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Organization-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Organization-Id", valueList[0], &XOrganizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Organization-Id", Err: err})
+			return
+		}
+
+		params.XOrganizationID = &XOrganizationID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RejectQuote(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2039,6 +2170,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me", wrapper.GetMe)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/organization", wrapper.GetMeOrganization)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/quotes/{id}/approve", wrapper.ApproveQuote)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/quotes/{id}/reject", wrapper.RejectQuote)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/session", wrapper.GetSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/session/organization", wrapper.SwitchOrganization)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/inbox/quotes", wrapper.ListInboxQuotes)
@@ -2064,6 +2196,8 @@ type NotFoundJSONResponse Error
 type RateLimitedJSONResponse Error
 
 type UnauthorizedJSONResponse Error
+
+type UnprocessableEntityJSONResponse Error
 
 type PostAuthLoginRequestObject struct {
 	Body *PostAuthLoginJSONRequestBody
@@ -2845,6 +2979,130 @@ func (response ApproveQuote500JSONResponse) VisitApproveQuoteResponse(w http.Res
 	return err
 }
 
+type RejectQuoteRequestObject struct {
+	ID     openapi_types.UUID `json:"id"`
+	Params RejectQuoteParams
+	Body   *RejectQuoteJSONRequestBody
+}
+
+type RejectQuoteResponseObject interface {
+	VisitRejectQuoteResponse(w http.ResponseWriter) error
+}
+
+type RejectQuote200JSONResponse RejectQuoteResponse
+
+func (response RejectQuote200JSONResponse) VisitRejectQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectQuote400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RejectQuote400JSONResponse) VisitRejectQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectQuote401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RejectQuote401JSONResponse) VisitRejectQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectQuote403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RejectQuote403JSONResponse) VisitRejectQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectQuote404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RejectQuote404JSONResponse) VisitRejectQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectQuote409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RejectQuote409JSONResponse) VisitRejectQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectQuote422JSONResponse struct {
+	UnprocessableEntityJSONResponse
+}
+
+func (response RejectQuote422JSONResponse) VisitRejectQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectQuote500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response RejectQuote500JSONResponse) VisitRejectQuoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListInboxQuotesRequestObject struct {
 	Params ListInboxQuotesParams
 }
@@ -3312,6 +3570,9 @@ type StrictServerInterface interface {
 	// ApproveQuote Approve a quote version — releases the send job.
 	// (POST /quotes/{id}/approve)
 	ApproveQuote(ctx context.Context, request ApproveQuoteRequestObject) (ApproveQuoteResponseObject, error)
+	// RejectQuote Reject a draft quote version — terminal refusal with a recorded reason.
+	// (POST /quotes/{id}/reject)
+	RejectQuote(ctx context.Context, request RejectQuoteRequestObject) (RejectQuoteResponseObject, error)
 	// ListInboxQuotes Quotes in the inbox of the active organization.
 	// (GET /v1/inbox/quotes)
 	ListInboxQuotes(ctx context.Context, request ListInboxQuotesRequestObject) (ListInboxQuotesResponseObject, error)
@@ -3684,6 +3945,40 @@ func (sh *strictHandler) ApproveQuote(w http.ResponseWriter, r *http.Request, id
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ApproveQuoteResponseObject); ok {
 		if err := validResponse.VisitApproveQuoteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RejectQuote operation middleware
+func (sh *strictHandler) RejectQuote(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params RejectQuoteParams) {
+	var request RejectQuoteRequestObject
+
+	request.ID = id
+	request.Params = params
+
+	var body RejectQuoteJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RejectQuote(ctx, request.(RejectQuoteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RejectQuote")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RejectQuoteResponseObject); ok {
+		if err := validResponse.VisitRejectQuoteResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

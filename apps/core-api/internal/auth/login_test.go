@@ -301,3 +301,17 @@ func TestLoginTrailingGarbageIsUniform400(t *testing.T) {
 	assert.Empty(t, r.q.creates, "a rejected body never reaches the store")
 	assert.Empty(t, r.enq.ids)
 }
+
+// TestLoginWithinCapTrailingValueIsUniform400 pins the single-document
+// check: a valid object followed by a second JSON value stays under the
+// body cap, so only the buffered whole-document validation rejects it —
+// the binder would otherwise decode the first value and ignore the tail.
+func TestLoginWithinCapTrailingValueIsUniform400(t *testing.T) {
+	r := newRig(t, platform.LoginIPCapacity, platform.LoginEmailCapacity)
+
+	rec := r.postLogin(t, `{"email":"ada@test.dev","password":"hunter2xyz"} {"extra":true}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, `{"error":"bad_request","message":"the request is malformed or invalid"}`+"\n", rec.Body.String())
+	assert.Empty(t, r.q.creates, "a rejected body never reaches the store")
+	assert.Empty(t, r.enq.ids)
+}

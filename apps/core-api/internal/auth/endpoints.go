@@ -1,9 +1,13 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -52,17 +56,18 @@ type Endpoints struct {
 	ipLimiter    *platform.Limiter
 	emailLimiter *platform.Limiter
 	now          func() time.Time
-	// Approver serves approveQuote on this same strict surface; assigned
-	// post-build in cmd/server (it needs the River client for the
-	// in-transaction send enqueue — the same post-build assignment as
-	// jobs.RfqIngestWorker.Inserter). Nil fails the call loudly.
-	Approver QuoteApprover
+	// Quotes serves the /quotes/{id}/* action routes on this same strict
+	// surface; assigned post-build in cmd/server (approve needs the River
+	// client for the in-transaction send enqueue — the same post-build
+	// assignment as jobs.RfqIngestWorker.Inserter). Nil fails the call
+	// loudly.
+	Quotes QuoteActions
 	// Web serves the four /v1/* read-surface routes on this same strict
-	// surface; assigned post-build in cmd/server alongside Approver. Nil
+	// surface; assigned post-build in cmd/server alongside Quotes. Nil
 	// fails the call loudly.
 	Web WebAPI
 	// Reprocessor serves POST /v1/rfqs/{id}/reprocess on this same strict
-	// surface; assigned post-build in cmd/server alongside Approver (it
+	// surface; assigned post-build in cmd/server alongside Quotes (it
 	// needs the River client for the in-transaction resume enqueue). Nil
 	// fails the call loudly.
 	Reprocessor RfqReprocessor
@@ -133,25 +138,68 @@ func NewServer(endpoints *Endpoints) http.Handler {
 	}))
 }
 
-// maxJSONBody caps every auth request body — the six routes each carry one
-// small JSON object, so anything larger is hostile, not bigger.
+// maxJSONBody caps every request body on the strict surface — the routes
+// each carry one small JSON object, so anything larger is hostile, not
+// bigger.
 const maxJSONBody = 8 << 10
+
+// maxQuoteActionBody widens the cap only for the quote action routes:
+// the contract's 2,000-character rejection reason escapes to 24 KiB when
+// a client sends astral-plane text as \uXXXX\uXXXX pairs, so the shared
+// 8 KiB cap would reject valid reasons purely by encoding.
+const maxQuoteActionBody = 32 << 10
 
 // limitBody caps request bodies before the generated binder reads them —
 // an oversized body dies as a uniform 400, spending no limiter budget and
 // bounded parse effort. The declared length is checked up front so a short
-// object riding before megabytes of trailing data cannot slip past:
-// MaxBytesReader bounds only what is read, and the binder decodes a single
-// value without ever reading the tail.
+// object riding before megabytes of trailing data cannot slip past. The
+// whole bounded body is then buffered and checked for a single JSON
+// document: the generated binder decodes one value and never reads the
+// tail, so `{"reason":"x"} <garbage>` must die here, before a terminal
+// action like reject can commit on a malformed request.
 func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.ContentLength > maxJSONBody {
+		cap := int64(maxJSONBody)
+		if isQuoteActionPath(r.URL.Path) {
+			cap = int64(maxQuoteActionBody)
+		}
+		if r.ContentLength > cap {
 			writeError(w, http.StatusBadRequest, authapi.ErrorCodeBadRequest)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
+		r.Body = http.MaxBytesReader(w, r.Body, cap)
+		if r.ContentLength != 0 {
+			body, err := io.ReadAll(r.Body)
+			if err != nil || !singleJSONDoc(body) {
+				writeError(w, http.StatusBadRequest, authapi.ErrorCodeBadRequest)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.ContentLength = int64(len(body))
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// isQuoteActionPath matches the state-changing quote routes whose bodies
+// carry free text — /quotes/{id}/reject and /quotes/{id}/edit.
+func isQuoteActionPath(path string) bool {
+	if !strings.HasPrefix(path, "/quotes/") {
+		return false
+	}
+	return strings.HasSuffix(path, "/reject") || strings.HasSuffix(path, "/edit")
+}
+
+// singleJSONDoc reports whether the bounded body decodes as exactly one
+// JSON value — Decode ignores trailing bytes, so a second decode must
+// return io.EOF for the body to be well formed.
+func singleJSONDoc(body []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return false
+	}
+	return errors.Is(dec.Decode(&v), io.EOF)
 }
 
 // writeBadRequest turns a JSON-bind failure into the uniform 400 (spec

@@ -255,7 +255,8 @@ export interface paths {
          *     `RequireRole(OWNER, ADMIN, PRICING_ANALYST)` — the same user may
          *     prepare and approve. Inside one tenant transaction the handler
          *     row-locks the quote, refuses a `SUPERSEDED` version (409
-         *     `quote_superseded`), a negative-margin price (409
+         *     `quote_superseded`), a `REJECTED` version (409 `quote_not_draft`
+         *     — rejection is terminal), a negative-margin price (409
          *     `negative_margin`, audited as `quote.approve_refused`) and a
          *     version whose `pdf_storage_key` is still empty (409
          *     `quote_not_rendered` — recoverable, retry once the render
@@ -267,6 +268,40 @@ export interface paths {
          *     gets the same uniform 404.
          */
         post: operations["approveQuote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/quotes/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject a draft quote version — terminal refusal with a recorded reason.
+         * @description The analyst's other half of the approve gate (issue #123):
+         *     `Authenticate` + `ResolveTenant` +
+         *     `RequireRole(OWNER, PRICING_ANALYST)` — a narrower set than
+         *     approval: ADMIN may approve but may not reject. Inside one
+         *     tenant transaction the handler row-locks the version, refuses a
+         *     `SUPERSEDED` version (409 `quote_superseded`) and every version
+         *     that is no longer an unapproved `DRAFT` — approved, already sent
+         *     (409 `quote_not_draft`) — then stamps `status='REJECTED'` with
+         *     `rejected_at`/`rejected_by_user_id`/`rejection_reason` and audits
+         *     `quote.rejected` (actor + reason) in the same commit. Rejection
+         *     never sends, never deletes and never creates a new version: the
+         *     rejected row is terminal history — the customer's path forward
+         *     is a new DRAFT version. Re-rejecting an already-`REJECTED`
+         *     version is an idempotent no-op returning the stored stamp; an
+         *     unknown or other-tenant quote id gets the same uniform 404.
+         */
+        post: operations["rejectQuote"];
         delete?: never;
         options?: never;
         head?: never;
@@ -544,7 +579,13 @@ export interface components {
          *     are the conflict refusals of quote approval (spec 2026-11-11
          *     section 4) — the last is the recoverable one: the version's PDF
          *     has not landed yet, so the client may retry once the render
-         *     finishes. `rfq_not_parked` is the permanent conflict refusal of
+         *     finishes; `quote_not_draft` is the conflict refusal the quote
+         *     actions share for a version that is no longer an unapproved
+         *     DRAFT — approved, sent or rejected versions are read-only
+         *     history (issue #123); `validation_failed` carries the semantic
+         *     422s a well-formed JSON body can still fail (an empty reject
+         *     reason, an unknown `line_item_id`, a negative or sub-cent
+         *     amount); `rfq_not_parked` is the permanent conflict refusal of
          *     RFQ reprocess — the RFQ is not in a reprocessable state (its
          *     current status rides the 409 body alongside the code).
          *     `rfq_busy` is the transient one — a live worker holds the
@@ -552,7 +593,7 @@ export interface components {
          *     still reads parked.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "unauthenticated" | "missing_organization" | "not_found" | "forbidden" | "rate_limited" | "internal" | "quote_superseded" | "negative_margin" | "quote_not_rendered" | "rfq_not_parked" | "rfq_busy";
+        ErrorCode: "bad_request" | "unauthenticated" | "missing_organization" | "not_found" | "forbidden" | "rate_limited" | "internal" | "quote_superseded" | "negative_margin" | "quote_not_draft" | "validation_failed" | "quote_not_rendered" | "rfq_not_parked" | "rfq_busy";
         Error: {
             error: components["schemas"]["ErrorCode"];
             /**
@@ -649,12 +690,15 @@ export interface components {
             memberships: components["schemas"]["Membership"][];
         };
         /**
-         * @description Mirrors the `app.quote_status` enum (migration 0002). Approval
-         *     leaves the version `DRAFT` — the send worker flips it to
-         *     `APPROVED_SENT`; `SUPERSEDED` arrives only through recalculation.
+         * @description Mirrors the `app.quote_status` enum (migration 0002; `REJECTED`
+         *     arrived with migration 0021). Approval leaves the version `DRAFT`
+         *     — the send worker flips it to `APPROVED_SENT`; `SUPERSEDED`
+         *     arrives only through recalculation or a sell-amount edit;
+         *     `REJECTED` is the terminal analyst refusal of POST
+         *     /quotes/{id}/reject.
          * @enum {string}
          */
-        QuoteStatus: "DRAFT" | "SUPERSEDED" | "APPROVED_SENT";
+        QuoteStatus: "DRAFT" | "SUPERSEDED" | "APPROVED_SENT" | "REJECTED";
         ApproveQuoteResponse: {
             /** @description Quote version UUID. */
             id: string;
@@ -666,6 +710,27 @@ export interface components {
             approved_at: string;
             /** @description User UUID of the approving analyst. */
             approved_by_user_id: string;
+        };
+        RejectQuoteRequest: {
+            /**
+             * @description Required free-text refusal cause — persisted verbatim on the
+             *     version's `rejection_reason` and inside the `quote.rejected`
+             *     audit row. Whitespace-only fails like the empty string: the
+             *     stored reason must be readable (422 `validation_failed`).
+             */
+            reason: string;
+        };
+        RejectQuoteResponse: {
+            /** @description Quote version UUID. */
+            id: string;
+            status: components["schemas"]["QuoteStatus"];
+            /**
+             * Format: date-time
+             * @description Timestamp the first rejection stamped.
+             */
+            rejected_at: string;
+            /** @description User UUID of the rejecting analyst. */
+            rejected_by_user_id: string;
         };
         /**
          * @description River job kind of the pipeline stage a reprocess resumed — the
@@ -1236,10 +1301,12 @@ export interface components {
             };
         };
         /**
-         * @description `{"error":"quote_superseded"}` or `{"error":"negative_margin"}` —
-         *     the two business refusals of quote approval (spec 2026-11-11
-         *     section 4): a retired version and a below-cost price are both hard
-         *     blocks, machine-readable so the client can route each differently.
+         * @description `{"error":"quote_superseded"}`, `{"error":"negative_margin"}` or
+         *     `{"error":"quote_not_draft"}` — the business refusals of the quote
+         *     actions (spec 2026-11-11 section 4, issue #123): a retired version,
+         *     a below-cost price and a version that is no longer an unapproved
+         *     draft are all hard blocks, machine-readable so the client can
+         *     route each differently.
          */
         Conflict: {
             headers: {
@@ -1251,6 +1318,21 @@ export interface components {
         };
         /** @description Login bucket exhausted — `{"error":"rate_limited"}` (spec section 8.1). */
         RateLimited: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `{"error":"validation_failed"}` — the JSON body is well-formed
+         *     but semantically invalid: an empty or oversized reject reason, an
+         *     `edits` list that is empty or names a `line_item_id` the version
+         *     does not carry, or an `amount` that is not a non-negative
+         *     minor-unit decimal string (issues #122/#123).
+         */
+        UnprocessableEntity: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1562,6 +1644,53 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    rejectQuote: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Organization the request scopes to — required by the middleware, not
+                 *     the binding layer (an absent value reaches ResolveTenant as empty and
+                 *     gets the 400 {"error":"missing_organization"} only after
+                 *     authentication). Also part of the CSRF posture, since a cross-site
+                 *     form cannot set headers (ADR-005 section 4).
+                 */
+                "X-Organization-Id"?: components["parameters"]["OrganizationIdHeader"];
+            };
+            path: {
+                /** @description Quote version UUID (`app.quotes.id`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectQuoteRequest"];
+            };
+        };
+        responses: {
+            /**
+             * @description The version's `REJECTED` status plus its stored rejection
+             *     stamp — a re-reject no-op returns the first stamp's values
+             *     byte-identically.
+             */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RejectQuoteResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableEntity"];
             500: components["responses"]["InternalError"];
         };
     };

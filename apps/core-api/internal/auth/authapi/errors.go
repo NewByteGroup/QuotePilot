@@ -13,9 +13,11 @@ var errorMessages = map[ErrorCode]string{
 	ErrorCodeForbidden:           "you do not have permission to perform this action",
 	ErrorCodeRateLimited:         "too many requests — retry later",
 	ErrorCodeInternal:            "an unexpected server error occurred",
-	ErrorCodeQuoteSuperseded:     "this quote version was superseded — approve the latest version",
+	ErrorCodeQuoteSuperseded:     "this quote version was superseded — act on the latest version",
 	ErrorCodeNegativeMargin:      "the pinned price is below cost — reprice before approving",
 	ErrorCodeQuoteNotRendered:    "the quote PDF is still rendering — retry once it is ready",
+	ErrorCodeQuoteNotDraft:       "this quote version is not an unapproved draft — rejected, approved and sent versions are read-only history",
+	ErrorCodeValidationFailed:    "the request failed validation — check the submitted fields",
 	ErrorCodeRfqNotParked:        "the RFQ is not in a reprocessable state",
 	ErrorCodeRfqBusy:             "a worker holds this RFQ's quote lock — retry shortly",
 }

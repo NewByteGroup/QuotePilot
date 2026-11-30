@@ -462,6 +462,7 @@ const (
 	AppQuoteStatusDRAFT        AppQuoteStatus = "DRAFT"
 	AppQuoteStatusSUPERSEDED   AppQuoteStatus = "SUPERSEDED"
 	AppQuoteStatusAPPROVEDSENT AppQuoteStatus = "APPROVED_SENT"
+	AppQuoteStatusREJECTED     AppQuoteStatus = "REJECTED"
 )
 
 func (e *AppQuoteStatus) Scan(src interface{}) error {
@@ -875,6 +876,9 @@ type AppQuote struct {
 	SentOutboundMessageID *string
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
+	RejectedAt            pgtype.Timestamptz
+	RejectedByUserID      pgtype.UUID
+	RejectionReason       *string
 }
 
 type AppQuoteLineItem struct {

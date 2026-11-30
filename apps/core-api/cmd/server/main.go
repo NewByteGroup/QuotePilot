@@ -96,7 +96,7 @@ func run(ctx context.Context) error {
 	// for the in-transaction quote_send enqueue (post-build assignment,
 	// like ingest.Inserter above); the web read surface joins it on the
 	// same generated mux.
-	endpoints.Approver = quotes.NewEndpoints(db, riverClient)
+	endpoints.Quotes = quotes.NewEndpoints(db, riverClient)
 	endpoints.Web = webapi.NewEndpoints(db, store, &cfg, time.Now)
 	// The reprocess delegate joins the same generated mux — the River
 	// client stages the resumed stage's job inside its tenant tx.
@@ -406,7 +406,7 @@ func buildMux(cfg *platform.Config, store *platform.Store, authSrv, inboxSrv htt
 		platform.Authenticate(cfg)(platform.ResolveTenant(store)(authSrv))))
 	// POST /quotes/{id}/approve — spec section 4 "Approval": the analyst's
 	// central act. RequireRole narrows membership to the approval set; the
-	// strict surface inside authSrv routes the path to the QuoteApprover
+	// strict surface inside authSrv routes the path to the Quotes
 	// delegate. CheckOrigin guards the qp_org cookie transport: the
 	// fallback ended "the custom header is the CSRF defense" — a same-site
 	// sibling origin posts cookies freely and a browser POST always
@@ -417,6 +417,18 @@ func buildMux(cfg *platform.Config, store *platform.Store, authSrv, inboxSrv htt
 				platform.ResolveTenant(store)(
 					platform.RequireRole(
 						platform.RoleOwner, platform.RoleAdmin, platform.RolePricingAnalyst)(
+						authSrv))))))
+	// POST /quotes/{id}/reject — the analyst's terminal refusal (issue
+	// #123). The same chain approve mounts, minus ADMIN: the decision
+	// narrows rejection to OWNER + PRICING_ANALYST, so an ADMIN member
+	// gets RequireRole's uniform 403. The strict surface inside authSrv
+	// routes the path to the same Quotes delegate.
+	mux.Handle("POST /quotes/{id}/reject", platform.Correlation(
+		platform.CheckOrigin(cfg)(
+			platform.Authenticate(cfg)(
+				platform.ResolveTenant(store)(
+					platform.RequireRole(
+						platform.RoleOwner, platform.RolePricingAnalyst)(
 						authSrv))))))
 	// The web v1 read surface (core-api.yaml's web tag). The session pair
 	// mounts Authenticate only — GET /v1/session resolves its own org hint
