@@ -301,8 +301,12 @@ func extractionList(raw []byte) ([]authapi.ExtractedField, error) {
 // contract block. Money rides as decimal strings straight off the engine
 // output — nothing re-rounds here.
 func (e *Endpoints) priceComposition(ctx context.Context, tx pgx.Tx, q quoteRow, out pricing.Output) (authapi.PriceComposition, error) {
+	lineIDs, err := loadLineItemIDs(ctx, tx, q.id)
+	if err != nil {
+		return authapi.PriceComposition{}, err
+	}
 	comp := authapi.PriceComposition{
-		Sections:                 priceSections(out),
+		Sections:                 priceSections(out, lineIDs),
 		TotalCost:                authapi.Money{Amount: q.totalCost.String(), Currency: "BRL"},
 		MarginPercent:            q.targetMargin.Mul(decimal.NewFromInt(100)).StringFixed(2),
 		Margin:                   authapi.Money{Amount: q.finalPrice.Sub(q.totalCost).String(), Currency: "BRL"},
@@ -343,13 +347,38 @@ var priceSectionTitles = map[pricing.PayloadGroup]string{
 	pricing.GroupServiceTaxes:         "Serviços e impostos",
 }
 
+// loadLineItemIDs reads the persisted line rows of one quote version in
+// sort order — the ids POST /quotes/{id}/edit takes. Index i of the
+// result is line i of the pricing output; the two lists are written
+// together, so a length mismatch is contract drift and leaves the ids
+// null rather than mislabeling a line.
+func loadLineItemIDs(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT id FROM app.quote_line_items WHERE quote_id = $1 ORDER BY sort_order`, quoteID)
+	if err != nil {
+		return nil, fmt.Errorf("webapi: detail: line items on %s: %w", quoteID, err)
+	}
+	ids := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("webapi: detail: scan line item on %s: %w", quoteID, err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	return ids, rows.Err()
+}
+
 // priceSections emits one section per distinct payload group in engine
 // order: out.Groups is a per-(group, currency) total, so a group priced
 // in several currencies appears once and its lines sit in the same
 // section — each PriceItem.Amount carries its own Currency. The
 // description labels, the charge code details, and each line's
-// original-currency sell are the items.
-func priceSections(out pricing.Output) []authapi.PriceSection {
+// original-currency sell are the items. lineIDs carries the persisted
+// line ids for the same version — each item's edit handle (issue #122).
+func priceSections(out pricing.Output, lineIDs []uuid.UUID) []authapi.PriceSection {
 	display := out.QuoteUSDDisplay()
 	sections := make([]authapi.PriceSection, 0, len(out.Groups))
 	seen := make(map[pricing.PayloadGroup]bool, len(out.Groups))
@@ -364,7 +393,7 @@ func priceSections(out pricing.Output) []authapi.PriceSection {
 		}
 		sections = append(sections, authapi.PriceSection{
 			Title: title,
-			Items: priceItems(out.Lines, g.Group, display),
+			Items: priceItems(out.Lines, g.Group, display, lineIDs),
 		})
 	}
 	return sections
@@ -373,7 +402,7 @@ func priceSections(out pricing.Output) []authapi.PriceSection {
 // priceItems filters the lines of one group into contract items. inferred
 // is always false — engine lines are computed, never assumed; the
 // extraction list carries the inference flags.
-func priceItems(lines []pricing.Line, group pricing.PayloadGroup, display *pricing.USDDisplay) []authapi.PriceItem {
+func priceItems(lines []pricing.Line, group pricing.PayloadGroup, display *pricing.USDDisplay, lineIDs []uuid.UUID) []authapi.PriceItem {
 	items := []authapi.PriceItem{}
 	for i, l := range lines {
 		if l.Group != group {
@@ -385,6 +414,10 @@ func priceItems(lines []pricing.Line, group pricing.PayloadGroup, display *prici
 				Amount:   l.SellOriginal.String(),
 				Currency: l.Currency,
 			},
+		}
+		if i < len(lineIDs) {
+			id := openapi_types.UUID(lineIDs[i])
+			item.LineItemID = &id
 		}
 		if l.ChargeCode != "" {
 			detail := l.ChargeCode

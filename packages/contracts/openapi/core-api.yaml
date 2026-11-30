@@ -2013,7 +2013,7 @@ components:
           enum: [private_rate, public_snapshot]
     PriceItem:
       type: object
-      required: [label, detail, amount, inferred]
+      required: [label, detail, amount, inferred, lineItemId]
       properties:
         label:
           type: string
@@ -2029,6 +2029,17 @@ components:
             - $ref: '#/components/schemas/Money'
         inferred:
           type: boolean
+        lineItemId:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            The persisted app.quote_line_items id for this line on the
+            returned quote version — the handle `POST /quotes/{id}/edit`
+            requires. Each replacement version mints fresh line ids, so
+            a client must re-read the detail after every edit (issue
+            #122). Null only when the stored line rows and the pricing
+            output disagree — contract drift, not a normal state.
     UsdDisplay:
       type: object
       description: Internal USD equivalent pinned to the quote version; not a billing currency.

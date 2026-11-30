@@ -223,6 +223,17 @@ func sendJobs(t *testing.T, db *tenantdb.DB, quote uuid.UUID) int {
 	return n
 }
 
+// renderJobs counts staged rfq_render jobs for one quote — same scoping
+// as sendJobs: the job row is qp_app-readable and keyed by args.
+func renderJobs(t *testing.T, db *tenantdb.DB, quote uuid.UUID) int {
+	t.Helper()
+	var n int
+	require.NoError(t, db.Pool().QueryRow(context.Background(),
+		`SELECT count(*) FROM river.river_job WHERE kind = 'rfq_render' AND args->>'quote_id' = $1`,
+		quote.String()).Scan(&n))
+	return n
+}
+
 // TestApproveHappyPath is the spec-Approval sequence end to end: one tx
 // writes the stamp, the audit row and the quote_send job together.
 func TestApproveHappyPath(t *testing.T) {

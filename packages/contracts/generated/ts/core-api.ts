@@ -1214,6 +1214,16 @@ export interface components {
             amount: components["schemas"]["Money"];
             usdAmount?: components["schemas"]["Money"] | null;
             inferred: boolean;
+            /**
+             * Format: uuid
+             * @description The persisted app.quote_line_items id for this line on the
+             *     returned quote version — the handle `POST /quotes/{id}/edit`
+             *     requires. Each replacement version mints fresh line ids, so
+             *     a client must re-read the detail after every edit (issue
+             *     #122). Null only when the stored line rows and the pricing
+             *     output disagree — contract drift, not a normal state.
+             */
+            lineItemId: string | null;
         };
         /** @description Internal USD equivalent pinned to the quote version; not a billing currency. */
         UsdDisplay: {

@@ -136,6 +136,56 @@ func TestQuoteDetailApprovalUnrenderedDraft(t *testing.T) {
 	assert.Equal(t, "unren@cust.dev", string(*a.ExpectedRecipient))
 }
 
+// TestQuoteDetailLineItemIDs: the price items expose the persisted
+// app.quote_line_items ids of the SAME version — the handles
+// POST /quotes/{id}/edit takes (issue #122, Devin review on #131).
+// Without them a client cannot even build an edit request.
+func TestQuoteDetailLineItemIDs(t *testing.T) {
+	r, org, uid := approvalRig(t, "ap-lines")
+	rfq := seedRfq(t, r.db, org, rfqSeed{
+		number: 53, customerEmail: "lines@cust.dev", subject: "Line ids",
+		status: "READY", receivedAt: now.Add(-time.Hour),
+	})
+	blob, err := json.Marshal(pricing.Output{
+		Status:        pricing.StatusComplete,
+		TotalCostBRL:  decimal.RequireFromString("100"),
+		FinalPriceBRL: decimal.RequireFromString("115"),
+		Groups: []pricing.GroupTotal{
+			{Group: pricing.GroupLocalFees, Currency: "BRL", Sell: decimal.NewFromInt(115)},
+		},
+		Lines: []pricing.Line{
+			{Group: pricing.GroupLocalFees, ChargeCode: "THC", Description: "Terminal handling",
+				Currency: "BRL", SellOriginal: decimal.NewFromInt(80)},
+			{Group: pricing.GroupLocalFees, ChargeCode: "DOC", Description: "Documentation",
+				Currency: "BRL", SellOriginal: decimal.NewFromInt(35)},
+		},
+	})
+	require.NoError(t, err)
+	quote := seedQuote(t, r.db, org, rfq, "0.15", "100", "115", "0.9", blob, nil)
+	lineIDs := make([]uuid.UUID, 2)
+	require.NoError(t, r.db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
+		for i := range lineIDs {
+			require.NoError(t, tx.QueryRow(ctx, `
+				INSERT INTO app.quote_line_items
+					(organization_id, quote_id, sort_order, category, description,
+					 source_type, original_currency, original_amount, fx_rate_used,
+					 cost_amount_brl, sell_amount_brl, line_confidence)
+				VALUES ($1, $2, $3, 'SURCHARGE', 'line', 'ORG_FIXED_RULE', 'BRL', 10, 1, 10, 20, 0.9)
+				RETURNING id`, org, quote, i).Scan(&lineIDs[i]))
+		}
+		return nil
+	}))
+
+	d := detail(t, r, uid, org, rfq)
+	require.NotNil(t, d.Pricing)
+	require.Len(t, d.Pricing.Sections, 1)
+	require.Len(t, d.Pricing.Sections[0].Items, 2)
+	for i, item := range d.Pricing.Sections[0].Items {
+		require.NotNil(t, item.LineItemID, "item %d must carry the persisted line id", i)
+		assert.Equal(t, lineIDs[i], uuid.UUID(*item.LineItemID))
+	}
+}
+
 // TestQuoteDetailApprovalRenderedDraft: a rendered DRAFT is approvable —
 // ready/ok with the send still none until approval enqueues S5.
 func TestQuoteDetailApprovalRenderedDraft(t *testing.T) {
