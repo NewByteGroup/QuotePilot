@@ -127,12 +127,4 @@ describe('hybrid handler selection', () => {
     expect(expectData(reprocess)).toEqual({ status: 'accepted', resumed_stage: 'rfq_price' })
     expect(credentials).toEqual(Array(6).fill('include'))
   })
-
-  it('keeps unavailable routes mocked in live-hybrid mode', async () => {
-    installLiveBoundary()
-
-    const result = await coreClient.GET('/v1/rates/net-rate-tables')
-
-    expect(expectData(result).items.length).toBeGreaterThan(0)
-  })
 })

@@ -3,7 +3,6 @@ import { Outlet } from 'react-router'
 import { useLogout } from '@/api/auth'
 import { useCompanyIdentity, useInboxQuotes, useOpsConnectors, useSession } from '@/api/queries'
 import { Button } from '@/components/ui/button'
-import { CORE_MOCK_ENABLED } from '@/lib/mock-flag'
 
 import { AppSidebar } from './app-sidebar'
 import { MobileNav } from './mobile-nav'
@@ -11,7 +10,7 @@ import { MobileNav } from './mobile-nav'
 export function AppLayout() {
   const session = useSession()
   const logout = useLogout()
-  const identity = useCompanyIdentity(CORE_MOCK_ENABLED)
+  const identity = useCompanyIdentity()
   const inbox = useInboxQuotes()
   const opsConnectors = useOpsConnectors()
   const counts = inbox.data?.statusCounts
@@ -37,14 +36,14 @@ export function AppLayout() {
     <div className="flex min-h-svh">
       <AppSidebar
         session={session.data}
-        identity={CORE_MOCK_ENABLED ? identity.data : undefined}
+        identity={identity.data}
         inboxPendingCount={pendingCount}
         showOpsConsole={opsConnectors.isSuccess}
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <MobileNav
           session={session.data}
-          identity={CORE_MOCK_ENABLED ? identity.data : undefined}
+          identity={identity.data}
           inboxPendingCount={pendingCount}
           showOpsConsole={opsConnectors.isSuccess}
         />

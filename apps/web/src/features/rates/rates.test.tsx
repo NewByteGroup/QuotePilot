@@ -3,9 +3,11 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import { renderApp } from '@/test/render'
+import { installNetRateTablesFixture, installPricingRulesFixture } from '@/test/settings-fixtures'
 
 describe('Tarifas & regras', () => {
   it('lists net rate tables and switches tabs', async () => {
+    installNetRateTablesFixture()
     renderApp('/tarifas')
     const user = userEvent.setup()
 
@@ -19,6 +21,7 @@ describe('Tarifas & regras', () => {
   })
 
   it('toggles a pricing automation', async () => {
+    installPricingRulesFixture()
     renderApp('/tarifas/regras')
     const user = userEvent.setup()
 
@@ -31,6 +34,7 @@ describe('Tarifas & regras', () => {
   })
 
   it('adds a route margin through the modal', async () => {
+    installPricingRulesFixture()
     renderApp('/tarifas/regras')
     const user = userEvent.setup()
 
@@ -47,6 +51,7 @@ describe('Tarifas & regras', () => {
   })
 
   it('blocks a route whose origin equals its destination', async () => {
+    installPricingRulesFixture()
     renderApp('/tarifas/regras')
     const user = userEvent.setup()
 

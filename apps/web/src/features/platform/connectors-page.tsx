@@ -3,7 +3,6 @@ import { useConnectorOverview } from '@/api/queries'
 import { PageHeader, Panel, QueryFallback, StatCard } from '@/components/panel'
 import { StatusPill } from '@/components/status-pill'
 import { formatDecimal, formatPercent, formatTime } from '@/lib/format'
-import { MOCK_ENABLED } from '@/lib/mock-flag'
 import { cn } from '@/lib/utils'
 
 import { RepairTimeline } from './repair-timeline'
@@ -75,7 +74,7 @@ export function ConnectorsPage() {
     <main className="min-w-0 flex-1 space-y-5 p-6">
       <PageHeader
         title="Console de conectores"
-        subtitle={`Inteligência pública compartilhada · snapshots imutáveis referenciados por public_snapshot_id${MOCK_ENABLED ? ' · dados simulados' : ''}`}
+        subtitle="Inteligência pública compartilhada · snapshots imutáveis referenciados por public_snapshot_id"
       />
       {data ? (
         <>

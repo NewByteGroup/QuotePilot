@@ -6,7 +6,6 @@ import { QueryFallback } from '@/components/panel'
 import { Button } from '@/components/ui/button'
 import { equipmentLabel, formatMoney } from '@/features/inbox/format'
 import { formatDecimal, formatPercent, formatPriceLabel, initials } from '@/lib/format'
-import { CORE_MOCK_ENABLED } from '@/lib/mock-flag'
 import { cn } from '@/lib/utils'
 
 import { QuoteApproveAction } from './quote-approve-action'
@@ -26,7 +25,7 @@ export function ApprovalEmailPage() {
   const { quoteId = '' } = useParams()
   const detail = useQuoteDetail(quoteId)
   const session = useSession()
-  const identity = useCompanyIdentity(CORE_MOCK_ENABLED)
+  const identity = useCompanyIdentity()
 
   if (!detail.data) {
     return (
@@ -42,8 +41,8 @@ export function ApprovalEmailPage() {
   const inferredItems =
     pricing?.sections.flatMap((section) => section.items).filter((i) => i.inferred) ?? []
   const auditPath = `/quotes/${quote.id}`
-  const brandColor = (CORE_MOCK_ENABLED ? identity.data?.primaryColor : undefined) ?? '#0f172a'
-  const logoUrl = CORE_MOCK_ENABLED ? identity.data?.letterheadLogoUrl : undefined
+  const brandColor = identity.data?.primaryColor ?? '#0f172a'
+  const logoUrl = identity.data?.letterheadLogoUrl
   const route = quote.route
     ? `${quote.route.origin} → ${quote.route.destination}`
     : 'Rota não identificada'

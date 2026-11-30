@@ -4,8 +4,7 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ORGANIZATIONS, sessionFixture } from '@/mocks/fixtures'
-import { selectContractHandlers } from '@/mocks/handlers'
-import { server } from '@/mocks/node'
+import { installCompanyIdentityFixture } from '@/test/settings-fixtures'
 
 import { useCompanyIdentity, useUpdateCompanyIdentity } from './queries'
 
@@ -22,7 +21,7 @@ function wrapper(client: QueryClient) {
 
 describe('hybrid demo company scoping', () => {
   it('isolates identity reads and writes by the session organization header', async () => {
-    server.resetHandlers(...selectContractHandlers(false))
+    installCompanyIdentityFixture()
     const organizationA = {
       ...ORGANIZATIONS[0],
       id: 'aaaaaaaa-0000-4000-8000-aaaaaaaaaaaa',
