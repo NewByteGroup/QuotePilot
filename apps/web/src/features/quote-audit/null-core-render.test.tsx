@@ -80,10 +80,12 @@ describe('core nullable quote render regression', () => {
     expect(screen.queryByText(/recalcula se o câmbio variar/)).not.toBeInTheDocument()
   })
 
-  it('cleans the legacy price label without rewriting the received email', async () => {
+  it.each([
+    ['Despacho aduaneiro (demo)', 'Despacho aduaneiro'],
+    ['NLRTM BRSSZ doc fee demo', 'NLRTM BRSSZ doc fee'],
+  ])('cleans the price label %s without rewriting the received email', async (label, expected) => {
     const detail = nullableQuoteDetailFixture()
     if (!detail.pricing) throw new Error('Expected a priced quote fixture')
-    const label = 'Despacho aduaneiro (demo)'
     detail.pricing.sections.push({
       title: 'Despacho',
       source: null,
@@ -104,7 +106,7 @@ describe('core nullable quote render regression', () => {
     renderApp(`/quotes/${detail.quote.id}`)
 
     await user.click(await screen.findByRole('button', { name: 'Ver valores originais' }))
-    expect(await screen.findByText('Despacho aduaneiro')).toBeInTheDocument()
+    expect(await screen.findByText(expected)).toBeInTheDocument()
     expect(screen.getByText(label)).toBeInTheDocument()
   })
 

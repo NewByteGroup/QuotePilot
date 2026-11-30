@@ -40,5 +40,6 @@ describe('Platform screens', () => {
     expect(screen.getByText('Equivalente em USD indisponível')).toBeInTheDocument()
     expect(screen.getByText('dólar armador 5,42 (PTAX 5,38)')).toBeInTheDocument()
     expect(screen.getByText('1 item inferido pelo agente')).toBeInTheDocument()
+    expect(screen.getByText(/O envio pela interface ainda não está disponível/)).toBeInTheDocument()
   })
 })
