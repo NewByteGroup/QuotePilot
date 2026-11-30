@@ -137,7 +137,7 @@ func basisFlag(b ChargeBasis, qty decimal.Decimal) string {
 func offerCandsFor(chcat ChargeCategory, cat Category, o *CarrierOffer, in Input, fxr *fxResolver) []candLine {
 	out := make([]candLine, 0, len(o.Charges))
 	for _, ch := range offerCharges(o, chcat, in.EquipmentOrUnit) {
-		c := toOfferCand(ch, cat, o)
+		c := toOfferCand(ch, cat, o, in)
 		if !priceCand(&c, fxr) {
 			continue
 		}
@@ -146,7 +146,7 @@ func offerCandsFor(chcat ChargeCategory, cat Category, o *CarrierOffer, in Input
 	return out
 }
 
-func toOfferCand(ch OfferCharge, cat Category, o *CarrierOffer) candLine {
+func toOfferCand(ch OfferCharge, cat Category, o *CarrierOffer, in Input) candLine {
 	return candLine{
 		cat:     cat,
 		code:    ch.Code,
@@ -155,7 +155,7 @@ func toOfferCand(ch OfferCharge, cat Category, o *CarrierOffer) candLine {
 		offerID: idPtr(o.ID),
 		ccy:     ch.Currency,
 		carrier: true,
-		net:     ch.Amount,
+		net:     offerNet(in, o, ch.Amount),
 	}
 }
 

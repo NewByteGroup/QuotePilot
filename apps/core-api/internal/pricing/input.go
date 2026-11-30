@@ -114,16 +114,28 @@ type FixedFee struct {
 	Currency    string          `json:"currency"`
 }
 
+// OfferAmountBasis marks how an offer's charge amounts scale: absent
+// means a legacy shipment total; PER_CONTAINER extends by the request's
+// container count exactly once.
+type OfferAmountBasis string
+
+// OfferAmountPerContainer marks wire amounts priced per requested
+// container (the ratified #73 contract).
+const OfferAmountPerContainer OfferAmountBasis = "PER_CONTAINER"
+
 // CarrierOffer is the validated carrier (Hapag) payload pinned before
 // pricing so a quote stays reproducible (FCL only, spec §2).
 type CarrierOffer struct {
-	ID        uuid.UUID     `json:"id"`
-	Carrier   string        `json:"carrier"`
-	Charges   []OfferCharge `json:"charges"`
-	ExpiresAt time.Time     `json:"expires_at"`
+	ID          uuid.UUID        `json:"id"`
+	AmountBasis OfferAmountBasis `json:"amount_basis,omitempty"`
+	Carrier     string           `json:"carrier"`
+	Charges     []OfferCharge    `json:"charges"`
+	ExpiresAt   time.Time        `json:"expires_at"`
 }
 
-// OfferCharge is one charge line inside a carrier offer.
+// OfferCharge is one charge line inside a carrier offer; the containing
+// offer's AmountBasis defines whether the amount is a shipment total or
+// per requested container.
 type OfferCharge struct {
 	Category        ChargeCategory  `json:"category"`
 	Code            string          `json:"code"`
@@ -402,6 +414,9 @@ func (b FeeBand) validate() error {
 func (o CarrierOffer) validate() error {
 	if o.ID == uuid.Nil {
 		return errors.New("offer id required")
+	}
+	if o.AmountBasis != "" && o.AmountBasis != OfferAmountPerContainer {
+		return fmt.Errorf("unsupported offer amount basis %q", o.AmountBasis)
 	}
 	for i, c := range o.Charges {
 		if c.Currency == "" {

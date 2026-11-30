@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -20,6 +21,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/aiengine"
+	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/carrier"
+	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/pricing"
 )
 
 // fakeEngineServer records the request (method, path, auth headers,
@@ -157,7 +160,9 @@ func TestHTTPParseAttachment(t *testing.T) {
 // the no-offer shape.
 func TestHTTPSearchCarrierOffer(t *testing.T) {
 	srv := newFakeEngine(t, 200, nil)
-	srv.rawResp = `{"offer":{"carrier":"CMA_CGM","charges":[{"category":"OCEAN_FREIGHT","code":"OCEAN","amount":900,"currency":"USD","equipment_or_unit":"40HC"}],"expires_at":"2026-04-01T00:00:00Z"},"offer_reference":"CMA-123"}`
+	wire, err := os.ReadFile("../../../../packages/contracts/fixtures/carrier_offer_response.json")
+	require.NoError(t, err)
+	srv.rawResp = string(wire)
 	c := newClient(srv)
 	res, err := c.SearchCarrierOffer(context.Background(), aiengine.CarrierOfferSearchRequest{
 		CorrelationID: uuid.New(), OriginLOCODE: "CNSHA", DestLOCODE: "BRSSZ",
@@ -171,9 +176,29 @@ func TestHTTPSearchCarrierOffer(t *testing.T) {
 	assert.Equal(t, "2026-03-15", srv.lastBody["ready_date"])
 	_, hasOrg := srv.lastBody["organization_id"]
 	assert.False(t, hasOrg, "organization_id never crosses the wire (rule 2)")
-	assert.Contains(t, string(res.Offer), `"carrier":"CMA_CGM"`)
 	require.NotNil(t, res.OfferReference)
 	assert.Equal(t, "CMA-123", *res.OfferReference)
+
+	// The shared fixture doubles as the sanity-bounds contract: the
+	// decimal-string amount must survive decoding without precision loss.
+	payload, err := carrier.ValidateOffer(res.Offer)
+	require.NoError(t, err)
+	assert.Equal(t, pricing.OfferAmountPerContainer, payload.AmountBasis)
+	assert.Equal(t, "CMA_CGM", payload.Carrier)
+	require.Len(t, payload.Charges, 1)
+	assert.Equal(t, "900.1234567890123456789", payload.Charges[0].Amount.String())
+	assert.Equal(t, "USD", payload.Charges[0].Currency)
+	assert.False(t, payload.ExpiresAt.IsZero())
+
+	// The wire really carries a JSON string amount, not a number.
+	var raw struct {
+		Charges []struct {
+			Amount string `json:"amount"`
+		} `json:"charges"`
+	}
+	require.NoError(t, json.Unmarshal(res.Offer, &raw))
+	require.Len(t, raw.Charges, 1)
+	assert.Equal(t, "900.1234567890123456789", raw.Charges[0].Amount)
 }
 
 // TestHTTPSearchCarrierOfferNoOffer: the wire's null offer decodes to
