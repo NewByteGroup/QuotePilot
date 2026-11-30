@@ -101,6 +101,7 @@ const (
 	ErrorCodeMissingOrganization ErrorCode = "missing_organization"
 	ErrorCodeNegativeMargin      ErrorCode = "negative_margin"
 	ErrorCodeNotFound            ErrorCode = "not_found"
+	ErrorCodeQuoteNotRendered    ErrorCode = "quote_not_rendered"
 	ErrorCodeQuoteSuperseded     ErrorCode = "quote_superseded"
 	ErrorCodeRateLimited         ErrorCode = "rate_limited"
 	ErrorCodeRfqBusy             ErrorCode = "rfq_busy"
@@ -122,6 +123,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeNegativeMargin:
 		return true
 	case ErrorCodeNotFound:
+		return true
+	case ErrorCodeQuoteNotRendered:
 		return true
 	case ErrorCodeQuoteSuperseded:
 		return true
@@ -520,10 +523,12 @@ type Error struct {
 	// the middleware contract of spec section 7; `bad_request` covers
 	// malformed bodies and `rate_limited` the login bucket (spec section
 	// 8.1 leaves the code unpinned — this contract fixes it).
-	// `quote_superseded` and `negative_margin` are the two conflict
-	// refusals of quote approval (spec 2026-11-11 section 4);
-	// `rfq_not_parked` is the permanent conflict refusal of RFQ
-	// reprocess — the RFQ is not in a reprocessable state (its
+	// `quote_superseded`, `negative_margin` and `quote_not_rendered`
+	// are the conflict refusals of quote approval (spec 2026-11-11
+	// section 4) — the last is the recoverable one: the version's PDF
+	// has not landed yet, so the client may retry once the render
+	// finishes. `rfq_not_parked` is the permanent conflict refusal of
+	// RFQ reprocess — the RFQ is not in a reprocessable state (its
 	// current status rides the 409 body alongside the code).
 	// `rfq_busy` is the transient one — a live worker holds the
 	// DRAFT quote's row lock, so retry shortly even when `status`
@@ -543,10 +548,12 @@ type Error struct {
 // the middleware contract of spec section 7; `bad_request` covers
 // malformed bodies and `rate_limited` the login bucket (spec section
 // 8.1 leaves the code unpinned — this contract fixes it).
-// `quote_superseded` and `negative_margin` are the two conflict
-// refusals of quote approval (spec 2026-11-11 section 4);
-// `rfq_not_parked` is the permanent conflict refusal of RFQ
-// reprocess — the RFQ is not in a reprocessable state (its
+// `quote_superseded`, `negative_margin` and `quote_not_rendered`
+// are the conflict refusals of quote approval (spec 2026-11-11
+// section 4) — the last is the recoverable one: the version's PDF
+// has not landed yet, so the client may retry once the render
+// finishes. `rfq_not_parked` is the permanent conflict refusal of
+// RFQ reprocess — the RFQ is not in a reprocessable state (its
 // current status rides the 409 body alongside the code).
 // `rfq_busy` is the transient one — a live worker holds the
 // DRAFT quote's row lock, so retry shortly even when `status`
@@ -966,10 +973,12 @@ type ReprocessConflict struct {
 	// the middleware contract of spec section 7; `bad_request` covers
 	// malformed bodies and `rate_limited` the login bucket (spec section
 	// 8.1 leaves the code unpinned — this contract fixes it).
-	// `quote_superseded` and `negative_margin` are the two conflict
-	// refusals of quote approval (spec 2026-11-11 section 4);
-	// `rfq_not_parked` is the permanent conflict refusal of RFQ
-	// reprocess — the RFQ is not in a reprocessable state (its
+	// `quote_superseded`, `negative_margin` and `quote_not_rendered`
+	// are the conflict refusals of quote approval (spec 2026-11-11
+	// section 4) — the last is the recoverable one: the version's PDF
+	// has not landed yet, so the client may retry once the render
+	// finishes. `rfq_not_parked` is the permanent conflict refusal of
+	// RFQ reprocess — the RFQ is not in a reprocessable state (its
 	// current status rides the 409 body alongside the code).
 	// `rfq_busy` is the transient one — a live worker holds the
 	// DRAFT quote's row lock, so retry shortly even when `status`
