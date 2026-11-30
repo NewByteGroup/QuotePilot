@@ -5,15 +5,16 @@ carrier connector seam before live carrier adapters are wired. It is **not** a
 live integration and does not perform HTTP, database, storage, credential, or
 environment access.
 
-The request/response shape is provisional and connector-internal. It is shaped
-like the expected wire seam, but it is not a change to the shared contract
-schema and still requires owner approval before cross-service use.
+The response shape is shared: `connectors.carrier_offers` mirrors the
+`/v1/carrier-offers/search` contract ratified in #73 — positive plain
+decimal-string `amount` values and carrier-owned validity, with Core owning
+LIVE/MIRROR labeling. This module narrows the shared request to the
+provider's fixed equipment catalog, quantity cap and `ready_date` bound.
 
-**HTTP wiring gate (#73):** This connector serializes `amount` as a decimal
-string and rejects numeric input at its local model boundary. The provisional
-`packages/contracts/openapi/ai-engine.yaml` still declares `amount` as `number`.
-Do not use these connector models as HTTP schemas until the contract owner
-approves one representation and Go/Python wire tests pin it.
+**Offline only — never a LIVE fallback.** This provider fabricates
+deterministic answers from literal catalogs; wiring it behind the S3a route
+would let Core's `LiveFetcher` label fabricated data as LIVE. It exists for
+tests and local development only.
 
 ## Usage
 
