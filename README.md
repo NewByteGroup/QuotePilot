@@ -50,7 +50,7 @@ Acesse o ambiente de demonstração pela URL abaixo e entre na tela de login (`/
 |---|---|
 | **URL do painel** | `https://app.quotepilot.dev.newbyte.online/login` |
 | **E-mail** | `hackbrasil@newbyte.online` |
-| **Senha temporária** | `quotepilot-hackbrasil-credencial.IzDFoRyf` |
+| **Senha temporária** | `Hajhuf-racwo2-fizfyn` |
 | **E-mail de entrada de cotações (Inbound RFQ)** | `hackbrasil@in-dev.newbyte.online` |
 
 ### 2. Como enviar um e-mail de cotação (RFQ) para testar o fluxo completo
