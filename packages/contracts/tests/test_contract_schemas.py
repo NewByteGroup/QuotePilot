@@ -10,9 +10,12 @@ jsonschema package: python3 tests/test_contract_schemas.py -v
 
 import json
 import unittest
+from copy import deepcopy
 from pathlib import Path
 
 import jsonschema
+import yaml
+from openapi_schema_validator import OAS30Validator
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
@@ -269,6 +272,48 @@ class TerminalRequestedTests(unittest.TestCase):
         doc = _extraction({"terminal_reqested": _field_value("true")})
         with self.assertRaises(jsonschema.ValidationError):
             self.validator.validate(doc)
+
+
+class CarrierOfferContractTest(unittest.TestCase):
+    """The OpenAPI S3a carrier-offer response schema accepts the shared
+    fixture (decimal-string money, PER_CONTAINER marker) and rejects
+    anything that would let a float or an unmarked amount through."""
+
+    def setUp(self) -> None:
+        contracts = SCHEMAS_DIR.parent
+        contract = yaml.safe_load(
+            (contracts / "openapi/ai-engine.yaml").read_text(encoding="utf-8")
+        )
+        route = contract["paths"]["/v1/carrier-offers/search"]["post"]
+        schema = route["responses"]["200"]["content"]["application/json"]["schema"]
+        self.validator = OAS30Validator(
+            {**schema, "components": contract["components"]},
+            format_checker=OAS30Validator.FORMAT_CHECKER,
+        )
+        self.fixture = json.loads(
+            (contracts / "fixtures/carrier_offer_response.json").read_text(
+                encoding="utf-8"
+            )
+        )
+
+    def test_accepts_precise_decimal_string_and_null_offer(self) -> None:
+        assert self.validator.is_valid(self.fixture)
+        assert self.validator.is_valid({"offer": None, "offer_reference": None})
+
+    def test_rejects_invalid_money(self) -> None:
+        for amount in (900.0, "1e2", "0", "1.0\n", "1" * 129):
+            with self.subTest(amount=amount):
+                doc = deepcopy(self.fixture)
+                doc["offer"]["charges"][0]["amount"] = amount
+                assert not self.validator.is_valid(doc)
+
+    def test_requires_per_container_marker(self) -> None:
+        missing = deepcopy(self.fixture)
+        del missing["offer"]["amount_basis"]
+        assert not self.validator.is_valid(missing)
+        wrong = deepcopy(self.fixture)
+        wrong["offer"]["amount_basis"] = "PER_SHIPMENT"
+        assert not self.validator.is_valid(wrong)
 
 
 if __name__ == "__main__":

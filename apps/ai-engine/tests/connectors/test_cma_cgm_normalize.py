@@ -74,6 +74,7 @@ def test_exact_offer_maps_deterministic_charges() -> None:
         "6bdac5a3-5a28-447d-b9cb-9eb1c9be2025.6bdac5a3-5a28-447d-b9cb-9eb1c9be2025"
     )
     assert response.offer is not None
+    assert response.offer.amount_basis == "PER_CONTAINER"
     assert response.offer.carrier == "CMA_CGM"
     assert response.offer.expires_at == datetime(2026, 12, 8, tzinfo=UTC)
     charges = [

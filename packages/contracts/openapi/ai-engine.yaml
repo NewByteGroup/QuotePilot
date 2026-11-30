@@ -454,9 +454,13 @@ components:
     CarrierOffer:
       type: object
       description: "The offer payload persisted as the S3a checkpoint — pricing.CarrierOffer minus id (the row id is supplied at read time)."
-      required: [carrier, charges, expires_at]
+      required: [amount_basis, carrier, charges, expires_at]
       additionalProperties: false
       properties:
+        amount_basis:
+          type: string
+          enum: [PER_CONTAINER]
+          description: 'Amounts are per requested container; Core extends them by quantity exactly once. Older persisted offers without this field are already shipment totals.'
         carrier: { type: string, minLength: 1, description: "Source carrier name (e.g. CMA_CGM)" }
         charges:
           type: array
@@ -480,7 +484,7 @@ components:
           type: string
           maxLength: 128
           pattern: '^([1-9][0-9]*([.][0-9]+)?|0[.][0-9]*[1-9][0-9]*)(?![\s\S])'
-          description: 'Positive base-10 decimal string, per equipment unit, with no exponent or currency conversion.'
+          description: 'Positive base-10 decimal string, per requested container, with no exponent or currency conversion.'
           example: '2450.00'
         currency: { type: string, pattern: "^[A-Z]{3}$" }
         equipment_or_unit: { type: string, minLength: 1, description: "Equipment/unit the charge applies to — matched verbatim to the request" }

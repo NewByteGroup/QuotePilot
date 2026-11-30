@@ -102,6 +102,67 @@ func TestGolden_EXW_FCL_OfferBeatsTariffAlternative(t *testing.T) {
 	assertEXWAlternatives(t, out)
 }
 
+// The amount_basis marker: a PER_CONTAINER wire offer extends each
+// charge by container count exactly once; an unmarked (legacy) offer is
+// already a shipment total.
+func TestGolden_OfferAmountBasisScalesOnce(t *testing.T) {
+	build := func() Input {
+		in := exwGoldenInput()
+		in.CarrierOffer.Charges = []OfferCharge{
+			oceanCharge("900", "40HC"),
+			offerCharge(ChargeOriginCharge, "CMA_ORIGIN", "100", "USD", "40HC"),
+			offerCharge(ChargeSurcharge, "CMA_BAF", "25", "USD", "40HC"),
+		}
+		return in
+	}
+	cases := []struct {
+		name      string
+		basis     OfferAmountBasis
+		freight   string
+		origin    string
+		surcharge string
+	}{
+		{"absent legacy basis is a shipment total", "", "900.00", "100.00", "25.00"},
+		{"per container extends by count", OfferAmountPerContainer, "1800.00", "200.00", "50.00"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := build()
+			in.CarrierOffer.AmountBasis = tc.basis
+			out := mustComplete(t, in)
+			// The offer pool wins freight when usable; the basis decides
+			// whether the wire amount is already the shipment total or
+			// extends by container count exactly once.
+			freight := requireLine(t, out.Lines, CategoryIntlFreight, "OCEAN_FREIGHT")
+			if freight.SourceType != SourceCarrierOffer {
+				t.Fatalf("offer freight source: %+v", freight)
+			}
+			requireMoneyEq(t, "offer freight", freight.OriginalAmount, d(tc.freight))
+			origin := requireLine(t, out.Lines, CategoryOriginCharges, "CMA_ORIGIN")
+			if origin.SourceType != SourceCarrierOffer {
+				t.Fatalf("origin charge source: %+v", origin)
+			}
+			requireMoneyEq(t, "origin charge", origin.OriginalAmount, d(tc.origin))
+			baf := requireLine(t, out.Lines, CategorySurcharge, "CMA_BAF")
+			if baf.SourceType != SourceCarrierOffer {
+				t.Fatalf("surcharge source: %+v", baf)
+			}
+			requireMoneyEq(t, "surcharge", baf.OriginalAmount, d(tc.surcharge))
+		})
+	}
+}
+
+// The marker participates in the input fingerprint: the same rates with
+// different bases represent different shipment costs.
+func TestHashInput_OfferAmountBasisChangesHash(t *testing.T) {
+	in := exwGoldenInput()
+	legacy := hashInput(in)
+	in.CarrierOffer.AmountBasis = OfferAmountPerContainer
+	if marked := hashInput(in); marked == legacy {
+		t.Fatal("amount_basis must change the input hash")
+	}
+}
+
 func assertEXWAlternatives(t *testing.T, out Output) {
 	t.Helper()
 	if len(out.Alternatives) != 3 {

@@ -83,6 +83,7 @@ func TestValidateOffer(t *testing.T) {
 		"empty equipment":    `{"carrier":"C","charges":[{"category":"OCEAN_FREIGHT","code":"O","amount":1,"currency":"USD","equipment_or_unit":""}],"expires_at":"2026-04-01T00:00:00Z"}`,
 		"bad amount type":    `{"carrier":"C","charges":[{"category":"OCEAN_FREIGHT","code":"O","amount":"abc","currency":"USD","equipment_or_unit":"40HC"}],"expires_at":"2026-04-01T00:00:00Z"}`,
 		"bad expires format": `{"carrier":"C","charges":[{"category":"OCEAN_FREIGHT","code":"O","amount":1,"currency":"USD","equipment_or_unit":"40HC"}],"expires_at":"next week"}`,
+		"bad basis":          strings.Replace(validOfferJSON, `"carrier":`, `"amount_basis":"PER_KG","carrier":`, 1),
 	}
 	for name, raw := range cases {
 		_, err := carrier.ValidateOffer([]byte(raw))
@@ -119,6 +120,7 @@ func TestValidateOfferAcceptsValid(t *testing.T) {
 	require.Len(t, p.Charges, 1)
 	assert.Equal(t, "OCEAN_FREIGHT", string(p.Charges[0].Category))
 	assert.Equal(t, "900", p.Charges[0].Amount.String())
+	assert.Empty(t, p.AmountBasis)
 	assert.Equal(t, time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC), p.ExpiresAt.UTC())
 }
 
@@ -190,8 +192,10 @@ func (f *fakeSearcher) SearchCarrierOffer(_ context.Context, req aiengine.Carrie
 // handed up as the NO_OFFER shape.
 func TestLiveFetcherPassthrough(t *testing.T) {
 	ref := "CMA-123"
+	wire := strings.Replace(validOfferJSON, `"carrier":`, `"amount_basis":"PER_CONTAINER","carrier":`, 1)
+	wire = strings.Replace(wire, `"amount":900.00`, `"amount":"900.00"`, 1)
 	searcher := &fakeSearcher{res: &aiengine.CarrierOfferSearchResult{
-		Offer:          []byte(validOfferJSON),
+		Offer:          []byte(wire),
 		OfferReference: &ref,
 	}}
 	f := carrier.NewLiveFetcher(searcher, "CMA_CGM")
@@ -209,9 +213,24 @@ func TestLiveFetcherPassthrough(t *testing.T) {
 	assert.Equal(t, "40HC", got.EquipmentOrUnit)
 	assert.Equal(t, 2, got.Quantity)
 	assert.Equal(t, "2026-03-15", got.ReadyDate, "ready_date travels as IsoDate")
-	assert.JSONEq(t, validOfferJSON, string(res.Offer))
+	assert.Equal(t, wire, string(res.Offer))
 	require.NotNil(t, res.OfferReference)
 	assert.Equal(t, ref, *res.OfferReference)
+}
+
+// TestLiveFetcherRejectsUnmarkedOffer: a LIVE offer without the
+// amount_basis marker fails closed — an unmarked payload could be a
+// legacy shipment total and silently undercount at pricing.
+func TestLiveFetcherRejectsUnmarkedOffer(t *testing.T) {
+	searcher := &fakeSearcher{res: &aiengine.CarrierOfferSearchResult{
+		Offer: []byte(validOfferJSON),
+	}}
+	f := carrier.NewLiveFetcher(searcher, "CMA_CGM")
+	res, err := f.FetchOffer(context.Background(), testRequest())
+	require.ErrorContains(t, err, "requires amount_basis PER_CONTAINER")
+	var violation *carrier.OfferViolation
+	require.ErrorAs(t, err, &violation)
+	assert.Nil(t, res)
 }
 
 // TestLiveFetcherNoOfferAndErrors: a null wire offer is NO_OFFER-shaped
