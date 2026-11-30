@@ -13,7 +13,7 @@ dependencies = [
     "jinja2>=3.1.6,<4",
     "pydantic>=2.11.0,<3.0",
     "uvicorn>=0.34,<1",
-    "weasyprint>=68.1,<69",
+    "weasyprint>=70.0,<71",
 ]
 
 [project.optional-dependencies]
