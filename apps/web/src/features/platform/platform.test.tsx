@@ -37,7 +37,7 @@ describe('Platform screens', () => {
     expect(
       await screen.findByRole('heading', { name: 'Cotação pronta para sua aprovação' }),
     ).toBeInTheDocument()
-    expect(screen.getByText('12,0% · R$ 2.492,20')).toBeInTheDocument()
+    expect(screen.getByText('Equivalente em USD indisponível')).toBeInTheDocument()
     expect(screen.getByText('dólar armador 5,42 (PTAX 5,38)')).toBeInTheDocument()
     expect(screen.getByText('1 item inferido pelo agente')).toBeInTheDocument()
   })

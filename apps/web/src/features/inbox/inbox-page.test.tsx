@@ -20,7 +20,8 @@ describe('InboxPage', () => {
     expect(within(summary).getByText('RFQs hoje')).toBeInTheDocument()
     expect(within(summary).getByText('Polímeros Sul · 48 min')).toBeInTheDocument()
 
-    expect(screen.getByText(/R\$\s23\.260,55/)).toBeInTheDocument()
+    expect(screen.getByText('Equivalente em USD')).toBeInTheDocument()
+    expect(screen.getAllByText('USD indisponível').length).toBeGreaterThan(0)
     expect(screen.getByText('Mostrando 14 de 14 cotações')).toBeInTheDocument()
   })
 

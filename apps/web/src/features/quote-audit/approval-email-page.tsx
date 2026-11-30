@@ -35,6 +35,7 @@ export function ApprovalEmailPage() {
   }
 
   const { quote, extraction, pricing } = detail.data
+  const display = pricing?.usdDisplay
   const organizationName = session.data?.organization.name
   const inferredItems =
     pricing?.sections.flatMap((section) => section.items).filter((i) => i.inferred) ?? []
@@ -117,14 +118,15 @@ export function ApprovalEmailPage() {
             <>
               <dl className="bg-muted/40 divide-y rounded-lg border text-sm">
                 <SummaryRow
-                  label="Total da proposta"
-                  value={formatMoney(pricing.proposalTotal)}
+                  label="Total da proposta em USD"
+                  value={
+                    display ? formatMoney(display.proposalTotal) : 'Equivalente em USD indisponível'
+                  }
                   strong
                 />
-                <SummaryRow
-                  label="Margem líquida"
-                  value={`${formatPercent(pricing.marginPercent)} · ${formatMoney(pricing.margin)}`}
-                />
+                {display ? (
+                  <SummaryRow label="Margem líquida" value={formatMoney(display.margin)} />
+                ) : null}
                 {pricing.fx ? (
                   <SummaryRow
                     label="Câmbio aplicado"

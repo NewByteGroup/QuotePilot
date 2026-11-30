@@ -1,4 +1,5 @@
 import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 
@@ -71,7 +72,7 @@ describe('core nullable quote render regression', () => {
     renderApp(`/quotes/${detail.quote.id}/aprovacao`)
 
     expect(await screen.findByText(/Rota não identificada/)).toBeInTheDocument()
-    expect(screen.getByText('Total da proposta')).toBeInTheDocument()
+    expect(screen.getByText('Total da proposta em USD')).toBeInTheDocument()
     expect(screen.getByRole('note', { name: 'Campos inferidos pelo agente' })).toHaveTextContent(
       'Synthetic inferred field: Synthetic inferred value',
     )
@@ -99,8 +100,10 @@ describe('core nullable quote render regression', () => {
     detail.email.paragraphs = [[{ text: label, highlight: 'none' }]]
     installCoreFixture(`quotes/${detail.quote.id}`, detail)
 
+    const user = userEvent.setup()
     renderApp(`/quotes/${detail.quote.id}`)
 
+    await user.click(await screen.findByRole('button', { name: 'Ver valores originais' }))
     expect(await screen.findByText('Despacho aduaneiro')).toBeInTheDocument()
     expect(screen.getByText(label)).toBeInTheDocument()
   })
