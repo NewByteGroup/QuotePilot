@@ -1,13 +1,16 @@
-import { ChevronLeft } from 'lucide-react'
+import { ChevronLeft, FileText } from 'lucide-react'
+import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 
-import { useQuoteDetail } from '@/api/queries'
+import { useQuoteDetail, type PdfDocumentSource } from '@/api/queries'
+import { Button } from '@/components/ui/button'
 import { formatDuration, formatReceivedAt, minutesUntil } from '@/features/inbox/format'
 import { StatusBadge } from '@/features/inbox/status-badge'
 import { formatTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { EmailPanel } from './email-panel'
+import { PdfPreviewDialog } from './pdf-preview-dialog'
 import { PricePanel } from './price-panel'
 
 const HIGH_PRIORITY_MINUTES = 90
@@ -28,9 +31,21 @@ function SlaBox({ dueAt, atRisk, now }: { dueAt: string; atRisk: boolean; now: D
   )
 }
 
+type PdfPreviewTarget = {
+  source: PdfDocumentSource
+  title: string
+}
+
 export function QuoteAuditPage() {
   const { quoteId = '' } = useParams()
+  // Quote-to-quote navigation reuses this route component. Keying the view
+  // remounts it, so an open PDF preview can never leak into the next quote.
+  return <QuoteAuditView key={quoteId} quoteId={quoteId} />
+}
+
+function QuoteAuditView({ quoteId }: { quoteId: string }) {
   const detail = useQuoteDetail(quoteId)
+  const [pdfPreview, setPdfPreview] = useState<PdfPreviewTarget | null>(null)
   const now = new Date()
 
   if (detail.isPending) {
@@ -74,12 +89,30 @@ export function QuoteAuditPage() {
           <p className="text-muted-foreground pl-8 text-sm">
             {`${quote.subject} · recebido ${formatReceivedAt(quote.receivedAt, now)}`}
           </p>
-          <Link
-            to={`/quotes/${quote.id}/aprovacao`}
-            className="text-primary pl-8 text-sm hover:underline"
-          >
-            Ver e-mail de aprovação
-          </Link>
+          <div className="flex items-center gap-3 pl-8">
+            <Link
+              to={`/quotes/${quote.id}/aprovacao`}
+              className="text-primary text-sm hover:underline"
+            >
+              Ver e-mail de aprovação
+            </Link>
+            {approval.pdfReady ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setPdfPreview({
+                    source: { kind: 'quote', quoteId: quote.id },
+                    title: `Cotação #${quote.rfqNumber}`,
+                  })
+                }
+              >
+                <FileText aria-hidden />
+                Visualizar PDF
+              </Button>
+            ) : null}
+          </div>
         </div>
         {quote.slaDueAt ? (
           <SlaBox dueAt={quote.slaDueAt} atRisk={quote.slaAtRisk} now={now} />
@@ -87,9 +120,28 @@ export function QuoteAuditPage() {
       </header>
 
       <div className="grid items-start gap-4 xl:grid-cols-2">
-        <EmailPanel email={email} extraction={extraction} now={now} />
+        <EmailPanel
+          email={email}
+          extraction={extraction}
+          now={now}
+          onPreviewAttachment={(attachment) =>
+            setPdfPreview({
+              source: { kind: 'attachment', rfqId: quote.id, attachmentId: attachment.id },
+              title: attachment.fileName,
+            })
+          }
+        />
         <PricePanel key={quote.id} rfqId={quote.id} pricing={pricing} approval={approval} />
       </div>
+
+      <PdfPreviewDialog
+        open={pdfPreview !== null}
+        onOpenChange={(open) => {
+          if (!open) setPdfPreview(null)
+        }}
+        title={pdfPreview?.title ?? ''}
+        source={pdfPreview?.source ?? null}
+      />
     </main>
   )
 }

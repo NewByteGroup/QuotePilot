@@ -5,11 +5,11 @@ export const MOCK_ENABLED: boolean =
 
 // The deployed core-api request edge is real today, so the core workflow leaves
 // the mock on its own: the auth gateway, the ops reads and the workflow routes
-// /v1/session, /v1/session/organization, /v1/inbox/quotes and
-// /v1/quotes/{quoteId} call the real API. VITE_CORE_API_MOCK=true opts the whole
-// contract back into MSW for backend-less frontend work. Rates, pricing,
-// identity, connectors and repairs stay mocked; the settings mock is not
-// mounted in live mode.
+// /v1/session, /v1/session/organization, /v1/inbox/quotes, /v1/quotes/{quoteId},
+// /v1/quotes/{quoteId}/pdf and /v1/rfqs/{rfqId}/attachments/{attachmentId}/content
+// call the real API. VITE_CORE_API_MOCK=true opts the whole contract back into
+// MSW for backend-less frontend work. Rates, pricing, identity, connectors and
+// repairs stay mocked; the settings mock is not mounted in live mode.
 export const CORE_MOCK_ENABLED: boolean =
   MOCK_ENABLED && import.meta.env.VITE_CORE_API_MOCK === 'true'
 

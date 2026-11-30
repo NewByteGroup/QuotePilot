@@ -245,6 +245,13 @@ function emailDomainFor(customerName: string): string {
   return `${slug}.com.br`
 }
 
+// The rendered PDF exists exactly for the quotes the mock treats as rendered
+// drafts or sent quotes; the PDF content handler mirrors the same predicate
+// for its 409 quote_not_rendered answer.
+export function mockQuotePdfReady(quote: Schemas['InboxQuote']): boolean {
+  return quote.status === 'ready_to_send' || quote.status === 'sent'
+}
+
 function derivedVersionId(quote: Schemas['InboxQuote']): string {
   const suffix = String(quote.rfqNumber).padStart(12, '0')
   const candidate = `a1b2c3d4-e5f6-4a7b-8c9d-${suffix}`
@@ -267,7 +274,7 @@ function approvalFor(quote: Schemas['InboxQuote']): Schemas['QuoteApproval'] {
         ? { ready: true, reason: 'ok' }
         : { ready: false, reason: 'not_found' },
     sendState: sent ? 'sent' : 'none',
-    pdfReady: approvable || sent,
+    pdfReady: mockQuotePdfReady(quote),
     expectedRecipient: `compras@${emailDomainFor(quote.customerName)}`,
   }
 }
