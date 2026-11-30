@@ -26,13 +26,14 @@ def _load(name: str) -> dict:
 _COMMON = _load("common.schema.json")
 _EXTRACTION = _load("extraction_result.schema.json")
 _TARIFFS = _load("private_tariffs.schema.json")
+_CONNECTOR = _load("connector_output.schema.json")
 
 # Relative $refs ("./common.schema.json#/$defs/...") resolve against each
 # schema's $id, so the registry maps every contract's canonical URI.
 _REGISTRY = Registry().with_resources(
     [
         (schema["$id"], Resource.from_contents(schema, DRAFT202012))
-        for schema in (_COMMON, _EXTRACTION, _TARIFFS)
+        for schema in (_COMMON, _EXTRACTION, _TARIFFS, _CONNECTOR)
     ]
 )
 
@@ -161,6 +162,90 @@ class DeclaredFreightInsuranceTests(unittest.TestCase):
         """Money is a decimal string, never a JSON number (ADR-008)."""
         bad = _field_value(1200.50)  # type: ignore[arg-type]
         doc = _extraction({"declared_freight_amount": bad})
+        with self.assertRaises(jsonschema.ValidationError):
+            self.validator.validate(doc)
+
+
+def _connector_output() -> dict:
+    """A valid v1 ConnectorOutput (RFC-003 section 3 wire shape)."""
+    return {
+        "connector_slug": "santos_brasil_terminal",
+        "parser_version": "2026-11-30.1",
+        "source_url": "https://terminal.example.test/fees",
+        "fetched_at": "2026-11-30T10:00:00Z",
+        # sha256("test"), lowercase hex
+        "source_content_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "raw_content": "dGVzdA==",  # base64 "test"
+        "schema_version": "1",
+        "kind": "terminal_storage_bands",
+        "rates": [
+            {
+                "location": "BRSSZ",
+                "cif_min": "0.00",
+                "cif_max": "200000.00",
+                "weight_min_kg": None,
+                "volume_min_m3": None,
+                "period_days": 5,
+                "amount": "1400.0000",
+                "currency": "BRL",
+            }
+        ],
+        "diagnostics": {
+            "rows_found": 1,
+            "columns_seen": ["band", "price"],
+            "structure_signature": "sig:v1",
+            "notes": [],
+        },
+    }
+
+
+class ConnectorOutputTests(unittest.TestCase):
+    """RFC-003 section 3: the connector output is what connector.run wraps
+    verbatim into extracted_rates_json — decimals are strings, the cargo
+    bounds are nullable, and the integrity metadata is pinned."""
+
+    def setUp(self) -> None:
+        self.validator = _validator(_CONNECTOR)
+
+    def test_healthy_output_validates(self) -> None:
+        self.validator.validate(_connector_output())
+
+    def test_decimal_bounds_accept_null_or_string(self) -> None:
+        doc = _connector_output()
+        doc["rates"][0]["weight_min_kg"] = "1500.0"
+        doc["rates"][0]["volume_min_m3"] = "3.5"
+        self.validator.validate(doc)
+
+    def test_amount_as_json_number_rejected(self) -> None:
+        """Money is a decimal string, never a JSON number (ADR-008)."""
+        doc = _connector_output()
+        doc["rates"][0]["amount"] = 1400.0  # type: ignore[assignment]
+        with self.assertRaises(jsonschema.ValidationError):
+            self.validator.validate(doc)
+
+    def test_empty_rates_rejected(self) -> None:
+        doc = _connector_output()
+        doc["rates"] = []
+        with self.assertRaises(jsonschema.ValidationError):
+            self.validator.validate(doc)
+
+    def test_bad_locode_rejected(self) -> None:
+        doc = _connector_output()
+        doc["rates"][0]["location"] = "Santos"
+        with self.assertRaises(jsonschema.ValidationError):
+            self.validator.validate(doc)
+
+    def test_hash_must_be_lowercase_sha256(self) -> None:
+        doc = _connector_output()
+        doc["source_content_hash"] = "DEADBEEF"
+        with self.assertRaises(jsonschema.ValidationError):
+            self.validator.validate(doc)
+
+    def test_unknown_top_level_key_rejected(self) -> None:
+        """The envelope is closed (additionalProperties: false) — drift
+        must fail loudly, but row keys stay open for forward compat."""
+        doc = _connector_output()
+        doc["organization_id"] = "8f6f0f0f-0000-4000-8000-000000000000"
         with self.assertRaises(jsonschema.ValidationError):
             self.validator.validate(doc)
 

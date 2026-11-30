@@ -299,6 +299,58 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /connectors/{slug}/run:
+    post:
+      summary: Public-source connector run (RFC-003 §3) — fetch + parse
+      description: |
+        PROVISIONAL route — pending the ai-engine connector phase, the
+        same process classify/extract/parse went through. Runs one
+        registered public-source connector: fetch (Firecrawl for scraped
+        pages, plain HTTP for open-data APIs) plus parse, returning a
+        ConnectorOutput. The request carries no tenant context at all —
+        the slug is the whole argument (rule 2), and ai-engine holds no
+        database or storage credentials to write the result itself
+        (rule 1). The response is untrusted: core-api re-computes
+        source_content_hash over the decoded raw_content and runs the
+        S_conf hard checks (RFC-003 §4) before storing anything (rule 6).
+        A 404 means no connector is registered under that slug — core
+        retries it while the engine-side route may not be deployed yet,
+        it never degrades a connector on it.
+      operationId: runConnector
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+          description: "app.connectors.slug of the registered connector (e.g. santos_brasil_terminal)"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                force:
+                  type: boolean
+                  default: false
+                  description: "Bypass the connector's freshness short-circuit and re-fetch even when a fresh snapshot exists"
+      responses:
+        "200":
+          description: |
+            ConnectorOutput. The authoritative shape is the JSON Schema
+            (draft 2020-12) at ../schemas/connector_output.schema.json —
+            it is NOT inlined here because 2020-12 features are not
+            expressible in OpenAPI 3.0.3 schemas (ADR-002 pins 3.0.3,
+            same convention as /v1/extract). core-api re-validates every
+            response against it before persisting.
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: "#/components/responses/Error"
 components:
   securitySchemes:
     serviceKey:

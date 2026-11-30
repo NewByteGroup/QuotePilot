@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quotepilot.dev/contracts/connector_output.schema.json",
+  "title": "ConnectorOutput",
+  "description": "One public-source connector run's output (RFC-003 section 3, issue #102): the fetched bytes plus the typed rates core-api wraps verbatim into extracted_rates_json and the diagnostics the health checks report on. core-api treats the whole payload as untrusted (AGENTS.md rule 6): it re-computes source_content_hash over the decoded raw_content before storing it under the platform prefix and runs the S_conf hard checks (RFC-003 section 4) before writing the immutable public_snapshots row through the provisioned qp_admin function.",
+  "type": "object",
+  "required": [
+    "connector_slug",
+    "parser_version",
+    "source_url",
+    "fetched_at",
+    "source_content_hash",
+    "raw_content",
+    "schema_version",
+    "kind",
+    "rates",
+    "diagnostics"
+  ],
+  "properties": {
+    "connector_slug": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The app.connectors.slug this output answers for. core-api compares it to the registry row the job ran — a mismatch is a hard-check failure, never a snapshot."
+    },
+    "parser_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Pinned parser version recorded on the snapshot row; the repair loop (RFC-003 section 6) and the audit screen read it to know exactly which parser produced the rates."
+    },
+    "source_url": {
+      "type": "string",
+      "format": "uri",
+      "description": "The URL the content was fetched from."
+    },
+    "fetched_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 fetch timestamp; becomes public_snapshots.scraped_at (clamped to the worker clock — a future-dated fetch must not game the freshness window)."
+    },
+    "source_content_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of the decoded raw_content, lowercase hex. core-api re-computes the digest over the decoded bytes before storing — a mismatch is a deterministic reject, never a stored payload."
+    },
+    "raw_content": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "description": "The fetched bytes, base64. Decoded size is capped at 1 MiB (1048576 bytes): a source exceeding the cap must make the connector fail its hard checks — never truncate (RFC-003 section 3)."
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1",
+      "description": "Envelope discriminator emitted verbatim so core-api can wrap it into extracted_rates_json.schema_version unchanged. v1 is \"1\"."
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["terminal_storage_bands"],
+      "description": "Rate kind emitted verbatim into extracted_rates_json.kind. v1 sources emit terminal_storage_bands only; a new kind extends this enum and the row shape together."
+    },
+    "rates": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Typed band rows — identical to the extracted_rates_json v1 rows apps/core-api's strict decoder consumes (spec 2026-11-30-extracted-rates-json-v1): decimals are STRINGS, never JSON numbers (ADR-008), and weight/volume bounds are nullable (null = unbounded). Unknown row keys are ignored for forward compatibility, so per-kind extension fields may ride along.",
+      "items": { "$ref": "#/$defs/BandRate" }
+    },
+    "diagnostics": {
+      "type": "object",
+      "required": ["rows_found", "columns_seen", "structure_signature", "notes"],
+      "description": "The connector's self-report of what it saw — informational input to the soft S_conf checks and the ops console, never trusted on its own.",
+      "properties": {
+        "rows_found": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many rate rows the parser pulled out of the page."
+        },
+        "columns_seen": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Column headers the parser recognized on the source table."
+        },
+        "structure_signature": {
+          "type": "string",
+          "description": "Stable fingerprint of the parsed layout (headers/column set); core-api compares it across snapshots as an S_conf soft check."
+        },
+        "notes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Free-form parser notes (skipped sections, unparsed rows) — audit detail only."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "BandRate": {
+      "type": "object",
+      "required": ["location", "cif_min", "cif_max", "period_days", "amount", "currency"],
+      "description": "One terminal_storage_bands row: the destination LOCODE, the cargo-value (CIF) band it prices, optional weight/volume lower bounds, the free-storage period and the amount. core-api enforces the same domains at ingest as its snapshot decoder does at read time — normalized shapes, cif_min <= cif_max, non-negative decimals, positive period.",
+      "properties": {
+        "location": {
+          "$ref": "./common.schema.json#/$defs/Locode",
+          "description": "Terminal UN/LOCODE the band applies to."
+        },
+        "cif_min": {
+          "$ref": "./common.schema.json#/$defs/DecimalString",
+          "description": "Inclusive lower bound of the cargo-value band, as a decimal string."
+        },
+        "cif_max": {
+          "$ref": "./common.schema.json#/$defs/DecimalString",
+          "description": "Exclusive upper bound of the cargo-value band, as a decimal string; must be >= cif_min."
+        },
+        "weight_min_kg": {
+          "description": "Optional lower bound on shipment weight in kilograms (null = unbounded).",
+          "anyOf": [
+            { "$ref": "./common.schema.json#/$defs/DecimalString" },
+            { "type": "null" }
+          ]
+        },
+        "volume_min_m3": {
+          "description": "Optional lower bound on shipment volume in cubic metres (null = unbounded).",
+          "anyOf": [
+            { "$ref": "./common.schema.json#/$defs/DecimalString" },
+            { "type": "null" }
+          ]
+        },
+        "period_days": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Storage period the amount covers, in days."
+        },
+        "amount": {
+          "$ref": "./common.schema.json#/$defs/DecimalString",
+          "description": "Band price as a decimal string, never a JSON number (ADR-008)."
+        },
+        "currency": {
+          "$ref": "./common.schema.json#/$defs/Iso4217Currency",
+          "description": "ISO 4217 alpha-3 code the amount is denominated in."
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}
