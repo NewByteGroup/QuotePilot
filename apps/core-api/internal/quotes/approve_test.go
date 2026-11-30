@@ -144,9 +144,10 @@ func pricingJSON(t *testing.T, costBRL, sellBRL int64) []byte {
 }
 
 // seedQuote inserts one DRAFT quote version inside the tenant tx with a
-// unique quote_number; status and the pricing blob are the levers each
-// refusal path pulls.
-func seedQuote(t *testing.T, db *tenantdb.DB, org, rfq uuid.UUID, status string, pricing []byte) uuid.UUID {
+// unique quote_number; status, the pricing blob and the render key are
+// the levers each refusal path pulls — "" pdfKey leaves the version
+// unrendered (issue #121's quote_not_rendered gate).
+func seedQuote(t *testing.T, db *tenantdb.DB, org, rfq uuid.UUID, status string, pricing []byte, pdfKey string) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
 	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
@@ -154,11 +155,16 @@ func seedQuote(t *testing.T, db *tenantdb.DB, org, rfq uuid.UUID, status string,
 			INSERT INTO app.quotes
 				(organization_id, rfq_id, quote_number, version, status,
 				 total_cost_brl, target_margin, final_price_brl,
-				 overall_confidence, pricing_result_json)
-			VALUES ($1, $2, $3, 1, $4::app.quote_status, 100.00, 0.1500, 115.00, 0.9000, $5)
-			RETURNING id`, org, rfq, "Q-"+uuid.NewString()[:8], status, pricing).Scan(&id)
+				 overall_confidence, pricing_result_json, pdf_storage_key)
+			VALUES ($1, $2, $3, 1, $4::app.quote_status, 100.00, 0.1500, 115.00, 0.9000, $5, NULLIF($6, ''))
+			RETURNING id`, org, rfq, "Q-"+uuid.NewString()[:8], status, pricing, pdfKey).Scan(&id)
 	}))
 	return id
+}
+
+// renderedKey is the pdf_storage_key an approvable version carries.
+func renderedKey(org uuid.UUID) string {
+	return "tenants/" + org.String() + "/quotes/q-" + uuid.NewString()[:8] + "_v1.pdf"
 }
 
 // quoteColumns reads back the approval stamp inside the tenant tx.
@@ -226,7 +232,7 @@ func TestApproveHappyPath(t *testing.T) {
 	testenv.SeedOrganization(t, org, "approve-happy")
 	user := seedUser(t)
 	seedMembership(t, org, user, platform.RolePricingAnalyst)
-	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115))
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115), renderedKey(org))
 
 	rec := rig.postApprove(t, user, org, quote)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -268,7 +274,7 @@ func TestApproveIdempotentNoOp(t *testing.T) {
 	testenv.SeedOrganization(t, org, "approve-idem")
 	user := seedUser(t)
 	seedMembership(t, org, user, platform.RoleOwner)
-	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115))
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115), renderedKey(org))
 
 	first := rig.postApprove(t, user, org, quote)
 	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
@@ -291,7 +297,7 @@ func TestApproveSupersededRefused(t *testing.T) {
 	testenv.SeedOrganization(t, org, "approve-sup")
 	user := seedUser(t)
 	seedMembership(t, org, user, platform.RoleAdmin)
-	quote := seedQuote(t, db, org, seedRfq(t, db, org), "SUPERSEDED", pricingJSON(t, 100, 115))
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "SUPERSEDED", pricingJSON(t, 100, 115), renderedKey(org))
 
 	rec := rig.postApprove(t, user, org, quote)
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
@@ -313,7 +319,7 @@ func TestApproveRejectedRefused(t *testing.T) {
 	testenv.SeedOrganization(t, org, "approve-rej")
 	user := seedUser(t)
 	seedMembership(t, org, user, platform.RolePricingAnalyst)
-	quote := seedQuote(t, db, org, seedRfq(t, db, org), "REJECTED", pricingJSON(t, 100, 115))
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "REJECTED", pricingJSON(t, 100, 115), renderedKey(org))
 
 	rec := rig.postApprove(t, user, org, quote)
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
@@ -334,7 +340,9 @@ func TestApproveNegativeMarginRefused(t *testing.T) {
 	testenv.SeedOrganization(t, org, "approve-neg")
 	user := seedUser(t)
 	seedMembership(t, org, user, platform.RolePricingAnalyst)
-	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 90))
+	// "" pdf_key on purpose: the margin refusal still fires first — the
+	// spec's refusal order puts negative_margin ahead of quote_not_rendered.
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 90), "")
 
 	rec := rig.postApprove(t, user, org, quote)
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
@@ -359,7 +367,7 @@ func TestApproveUnknownAndCrossTenant404(t *testing.T) {
 	testenv.SeedOrganization(t, orgB, "approve-404b")
 	user := seedUser(t)
 	seedMembership(t, orgB, user, platform.RoleOwner)
-	foreignQuote := seedQuote(t, db, orgA, seedRfq(t, db, orgA), "DRAFT", pricingJSON(t, 100, 115))
+	foreignQuote := seedQuote(t, db, orgA, seedRfq(t, db, orgA), "DRAFT", pricingJSON(t, 100, 115), renderedKey(orgA))
 
 	rec := rig.postApprove(t, user, orgB, uuid.New())
 	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
@@ -386,7 +394,7 @@ func TestApproveRoles(t *testing.T) {
 			testenv.SeedOrganization(t, org, "approve-role-"+strings.ToLower(role))
 			user := seedUser(t)
 			seedMembership(t, org, user, role)
-			quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115))
+			quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115), renderedKey(org))
 			rec := rig.postApprove(t, user, org, quote)
 			assert.Equal(t, http.StatusOK, rec.Code, "%s may approve: %s", role, rec.Body.String())
 		})
@@ -402,7 +410,7 @@ func TestApproveUnauthenticated(t *testing.T) {
 	testenv.SeedOrganization(t, org, "approve-unauth")
 	user := seedUser(t)
 	seedMembership(t, org, user, platform.RoleOwner)
-	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115))
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115), renderedKey(org))
 
 	req := httptest.NewRequest(http.MethodPost, "/quotes/"+quote.String()+"/approve", nil)
 	req.Header.Set("X-Organization-Id", org.String())
@@ -416,4 +424,112 @@ func TestApproveUnauthenticated(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 	q := loadQuote(t, db, org, quote)
 	assert.Nil(t, q.ApprovedAt)
+}
+
+// TestApprovePdfNotReadyRefused: issue #121 — a DRAFT whose render has
+// not landed is refused 409 quote_not_rendered, and the refusal writes
+// nothing: no stamp, no audit row, no send job. The refusal is
+// recoverable render timing, not a policy violation like
+// negative_margin — so not even quote.approve_refused lands.
+func TestApprovePdfNotReadyRefused(t *testing.T) {
+	db := testenv.Open(t)
+	rig := newApproveRig(t, db)
+	org := uuid.New()
+	testenv.SeedOrganization(t, org, "approve-nopdf")
+	user := seedUser(t)
+	seedMembership(t, org, user, platform.RolePricingAnalyst)
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115), "")
+
+	rec := rig.postApprove(t, user, org, quote)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	assert.JSONEq(t, `{"error":"quote_not_rendered","message":"the quote PDF is still rendering — retry once it is ready"}`, rec.Body.String())
+
+	q := loadQuote(t, db, org, quote)
+	assert.Nil(t, q.ApprovedAt, "an unrendered refusal never stamps")
+	assert.Nil(t, q.ApprovedBy)
+	assert.Equal(t, "DRAFT", q.Status)
+	n, _ := auditRows(t, db, org, "quote.approved")
+	assert.Equal(t, 0, n, "no approval audit on refusal")
+	n, _ = auditRows(t, db, org, "quote.approve_refused")
+	assert.Equal(t, 0, n, "no refusal audit either — nothing was written")
+	assert.Equal(t, 0, sendJobs(t, db, quote), "no send job is enqueued")
+
+	// Recoverable: once the render lands, the same call approves.
+	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`UPDATE app.quotes SET pdf_storage_key = $1 WHERE id = $2`,
+			renderedKey(org), quote)
+		return err
+	}))
+	rec = rig.postApprove(t, user, org, quote)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, 1, sendJobs(t, db, quote))
+}
+
+// TestApproveConcurrent: two approvals racing the same row lock — the
+// loser reads the winner's committed stamp and answers the same
+// idempotent no-op: one audit row, one send job, byte-identical bodies.
+func TestApproveConcurrent(t *testing.T) {
+	db := testenv.Open(t)
+	rig := newApproveRig(t, db)
+	org := uuid.New()
+	testenv.SeedOrganization(t, org, "approve-race")
+	user := seedUser(t)
+	seedMembership(t, org, user, platform.RoleOwner)
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115), renderedKey(org))
+
+	recs := make([]*httptest.ResponseRecorder, 2)
+	done := make(chan struct{})
+	go func() {
+		recs[0] = rig.postApprove(t, user, org, quote)
+		close(done)
+	}()
+	recs[1] = rig.postApprove(t, user, org, quote)
+	<-done
+
+	for i, rec := range recs {
+		require.Equal(t, http.StatusOK, rec.Code, "call %d: %s", i, rec.Body.String())
+	}
+	assert.Equal(t, recs[0].Body.String(), recs[1].Body.String(),
+		"the loser answers the stored stamp, byte-identical")
+	n, _ := auditRows(t, db, org, "quote.approved")
+	assert.Equal(t, 1, n)
+	assert.Equal(t, 1, sendJobs(t, db, quote))
+}
+
+// TestApproveStaleUiNoOp: the page loaded while the version was an
+// unrendered DRAFT; meanwhile the render landed AND someone approved.
+// The stale client's approve is the stored-stamp no-op, not an error —
+// already_approved precedes every other check.
+func TestApproveStaleUiNoOp(t *testing.T) {
+	db := testenv.Open(t)
+	rig := newApproveRig(t, db)
+	org := uuid.New()
+	testenv.SeedOrganization(t, org, "approve-stale")
+	user := seedUser(t)
+	seedMembership(t, org, user, platform.RoleOwner)
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 115), "")
+
+	// The meanwhile: render + an approval through another session's
+	// commit — the row now carries pdf_storage_key and a full stamp.
+	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE app.quotes
+			SET pdf_storage_key = $2, approved_at = now(),
+			    approved_by_user_id = $3, approved_via = 'api', updated_at = now()
+			WHERE id = $1`, quote, renderedKey(org), user)
+		return err
+	}))
+
+	rec := rig.postApprove(t, user, org, quote)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String(),
+		"rendered+approved meanwhile → idempotent no-op, not quote_not_rendered")
+	var body authapi.ApproveQuoteResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, quote.String(), body.ID)
+	assert.Equal(t, user.String(), body.ApprovedByUserID)
+
+	n, _ := auditRows(t, db, org, "quote.approved")
+	assert.Equal(t, 0, n, "the direct-stamp path and the no-op both write nothing")
+	assert.Equal(t, 0, sendJobs(t, db, quote), "no send was ever enqueued — the no-op stays a no-op")
 }

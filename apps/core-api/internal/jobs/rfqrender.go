@@ -32,7 +32,6 @@ import (
 
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/aiengine"
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/platform"
-	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/pricing"
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/tenantdb"
 )
 
@@ -178,11 +177,7 @@ func (w *RfqRenderWorker) assemble(ctx context.Context, tx pgx.Tx, args RenderAr
 	if err != nil {
 		return nil, fmt.Errorf("jobs: rfq_render: line items on %s: %w", q.ID, err)
 	}
-	if len(lines) == 0 {
-		// A COMPLETE quote always committed its lines with the row (S3b).
-		return nil, drift("quote %s has no line items", q.ID)
-	}
-	warnings, assumptions, err := decodeRenderOutput(q)
+	doc, err := decodeRenderPricing(q.PricingJSON, len(lines))
 	if err != nil {
 		return nil, drift("pricing_result_json on %s: %s", q.ID, err)
 	}
@@ -190,13 +185,19 @@ func (w *RfqRenderWorker) assemble(ctx context.Context, tx pgx.Tx, args RenderAr
 	if err != nil {
 		return nil, err // already classified (drift or transient)
 	}
+	if len(lines) == 0 && !isNothingPayableRender(q, ship, doc) {
+		// A COMPLETE quote always committed its lines with the row (S3b);
+		// the single exception is a pinned nothing-payable result (DDP
+		// import / EXW export) — anything else is stored drift.
+		return nil, drift("quote %s has no line items without a pinned zero-charge result", q.ID)
+	}
 	org, branding, err := loadRenderOrg(ctx, tx)
 	if err != nil {
 		return nil, fmt.Errorf("jobs: rfq_render: org branding: %w", err)
 	}
 	return &aiengine.RenderRequest{
 		CorrelationID: args.CorrelationID,
-		Quote:         requestQuote(q, lines, ship, warnings, assumptions),
+		Quote:         requestQuote(q, lines, ship, doc),
 		Branding:      branding,
 		Org:           aiengine.RenderOrg{Name: org.name, FromName: org.fromName, ReplyTo: org.replyTo},
 	}, nil
@@ -205,7 +206,7 @@ func (w *RfqRenderWorker) assemble(ctx context.Context, tx pgx.Tx, args RenderAr
 // requestQuote maps the assembled pieces onto the wire shape. The arrays
 // are normalized non-nil so the contract sends [] — never null — for
 // empty warnings/assumptions/flags.
-func requestQuote(q renderQuote, lines []aiengine.RenderLine, ship renderShipment, warnings, assumptions []string) aiengine.RenderQuoteData {
+func requestQuote(q renderQuote, lines []aiengine.RenderLine, ship renderShipment, doc renderPricingDocument) aiengine.RenderQuoteData {
 	rq := aiengine.RenderQuoteData{
 		QuoteNumber:       q.QuoteNumber,
 		Version:           q.Version,
@@ -218,8 +219,9 @@ func requestQuote(q renderQuote, lines []aiengine.RenderLine, ship renderShipmen
 		Lines:             lines,
 		TotalBRL:          q.FinalPriceBRL,
 		OverallConfidence: q.OverallConfidence,
-		Warnings:          warnings,
-		Assumptions:       assumptions,
+		Warnings:          doc.warnings,
+		Assumptions:       doc.assumptions,
+		CommercialGroups:  doc.groups,
 	}
 	if q.QuoteDate != nil {
 		rq.QuoteDate = q.QuoteDate.Format(isoDate)
@@ -233,24 +235,6 @@ func requestQuote(q renderQuote, lines []aiengine.RenderLine, ship renderShipmen
 		rq.Assumptions = []string{}
 	}
 	return rq
-}
-
-// decodeRenderOutput reads the pinned engine output for the document's
-// warning/assumption blocks — the same pricing_result_json decode
-// quotesend runs, minus internals the template never sees.
-func decodeRenderOutput(q renderQuote) (warnings, assumptions []string, err error) {
-	if len(q.PricingJSON) == 0 {
-		return nil, nil, errors.New("pricing_result_json is NULL")
-	}
-	var out pricing.Output
-	if err := json.Unmarshal(q.PricingJSON, &out); err != nil {
-		return nil, nil, fmt.Errorf("decode: %w", err)
-	}
-	assumptions = make([]string, 0, len(out.Assumptions))
-	for _, a := range out.Assumptions {
-		assumptions = append(assumptions, string(a))
-	}
-	return out.Warnings, assumptions, nil
 }
 
 // renderShipment is the extraction-derived header block the template
@@ -450,7 +434,7 @@ func loadRenderLines(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) ([]aieng
 		return nil, err
 	}
 	defer rows.Close()
-	var lines []aiengine.RenderLine
+	lines := make([]aiengine.RenderLine, 0) // the wire sends [], never null
 	for rows.Next() {
 		var l aiengine.RenderLine
 		var flags []byte

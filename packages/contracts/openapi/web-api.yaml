@@ -421,8 +421,11 @@ paths:
         `RequireRole(OWNER, ADMIN, PRICING_ANALYST)` — the same user may
         prepare and approve. Inside one tenant transaction the handler
         row-locks the quote, refuses a `SUPERSEDED` version (409
-        `quote_superseded`) and a negative-margin price (409
-        `negative_margin`, audited as `quote.approve_refused`), stamps
+        `quote_superseded`), a negative-margin price (409
+        `negative_margin`, audited as `quote.approve_refused`) and a
+        version whose `pdf_storage_key` is still empty (409
+        `quote_not_rendered` — recoverable, retry once the render
+        lands), stamps
         `approved_at`/`approved_by_user_id`/`approved_via='api'`, audits
         `quote.approved` and enqueues the S5 `quote_send` job — one commit.
         Re-approving an already-approved version is an idempotent no-op
@@ -459,12 +462,14 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: >-
-            Two refusals, distinguished by `error`. `quote_superseded` is
+            Three refusals, distinguished by `error`. `quote_superseded` is
             the permanent one — this version was retired by a
             recalculation, so reload the quote and approve the latest
             version's id instead. `negative_margin` is the below-cost
             block (audited as `quote.approve_refused`) — the price must be
             repriced above cost before approval can pass.
+            `quote_not_rendered` is the recoverable one — the version's
+            PDF is not rendered yet, so retry once the render lands.
           content:
             application/json:
               schema:
@@ -776,7 +781,7 @@ components:
           format: date-time
     QuoteDetail:
       type: object
-      required: [quote, email, extraction, pricing]
+      required: [quote, email, extraction, pricing, approval]
       properties:
         quote:
           $ref: "#/components/schemas/InboxQuote"
@@ -793,6 +798,85 @@ components:
           nullable: true
           allOf:
             - $ref: "#/components/schemas/PriceComposition"
+        approval:
+          $ref: "#/components/schemas/QuoteApproval"
+    QuoteApproval:
+      type: object
+      description: |
+        Approval and send state of the LATEST quote version — the audit
+        page's action block (issue #120): the version handle `POST
+        /quotes/{id}/approve` takes, whether that call would stamp, the
+        S5 send's authoritative state, the render flag and the recipient
+        the send worker would use. Every member derives from stored
+        columns — the handler touches neither object storage nor a
+        mutation, and nothing is inferred.
+      required: [quoteVersionId, version, readiness, sendState, pdfReady, expectedRecipient]
+      properties:
+        quoteVersionId:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            `app.quotes.id` of the latest version — the path parameter
+            of `POST /quotes/{id}/approve` (the same value
+            `quote.quoteVersionId` carries). Null while no quote version
+            exists.
+        version:
+          type: integer
+          nullable: true
+          minimum: 1
+          description: The latest version's sequence; null while no quote version exists.
+        readiness:
+          $ref: "#/components/schemas/ApprovalReadiness"
+        sendState:
+          $ref: "#/components/schemas/QuoteSendState"
+        pdfReady:
+          type: boolean
+          description: |
+            `pdf_storage_key` is non-empty on the latest version — the
+            key's presence only; the rendered object is never fetched
+            here.
+        expectedRecipient:
+          type: string
+          format: email
+          nullable: true
+          description: |
+            The address `quote_send` would deliver to — the RFQ's
+            `customer_email` through the send worker's own validation.
+            Null when the stored address is absent or unparseable; a
+            display hint for the UI, not a readiness input.
+    ApprovalReadiness:
+      type: object
+      required: [ready, reason]
+      properties:
+        ready:
+          type: boolean
+          description: True only when POST /quotes/{id}/approve on quoteVersionId would stamp.
+        reason:
+          $ref: "#/components/schemas/ApprovalReadinessReason"
+    ApprovalReadinessReason:
+      type: string
+      description: |
+        Why `ready` is false — the vocabulary of the approve endpoint's
+        refusal kinds, in its own check order: `not_found` when the RFQ
+        carries no quote version yet (the approve call would 404),
+        `superseded` for a version retired by recalculation,
+        `already_approved` for the idempotent no-op state,
+        `negative_margin` for a below-cost pinned price and
+        `quote_not_rendered` while `pdf_storage_key` is still empty.
+        `ok` pairs with `ready: true`.
+      enum: [ok, not_found, quote_not_rendered, superseded, already_approved, negative_margin]
+    QuoteSendState:
+      type: string
+      description: |
+        The S5 send's authoritative state — derived, never inferred:
+        `sent` when `sent_outbound_message_id` is set; `queued` while a
+        live `quote_send` river job exists; `failed` once the send job
+        reached a terminal state or a `quote.send_refused` audit row was
+        written; `none` for a version never approved; `unknown` for an
+        approved, unsent version with no live job and no failure signal
+        (a completed job whose bookkeeping drifted lands here too).
+      enum: [none, queued, sent, failed, unknown]
     QuoteEmail:
       type: object
       required: [from, to, receivedAt, paragraphs, attachments]
@@ -1357,8 +1441,8 @@ components:
       properties:
         error:
           type: string
-          enum: [quote_superseded, negative_margin]
-          description: '`quote_superseded` (a recalculation retired this version — approve the latest) or `negative_margin` (the pinned price is below cost).'
+          enum: [quote_superseded, negative_margin, quote_not_rendered]
+          description: '`quote_superseded` (a recalculation retired this version — approve the latest), `negative_margin` (the pinned price is below cost) or `quote_not_rendered` (the PDF has not landed yet — retry once it does).'
         message:
           type: string
           description: Human-readable failure detail safe to display.
