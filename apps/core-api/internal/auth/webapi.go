@@ -18,6 +18,16 @@ type WebAPI interface {
 	SwitchOrganization(ctx context.Context, request authapi.SwitchOrganizationRequestObject) (authapi.SwitchOrganizationResponseObject, error)
 	ListInboxQuotes(ctx context.Context, request authapi.ListInboxQuotesRequestObject) (authapi.ListInboxQuotesResponseObject, error)
 	GetQuoteDetail(ctx context.Context, request authapi.GetQuoteDetailRequestObject) (authapi.GetQuoteDetailResponseObject, error)
+	ListNetRateTables(ctx context.Context, request authapi.ListNetRateTablesRequestObject) (authapi.ListNetRateTablesResponseObject, error)
+	GetPricingRules(ctx context.Context, request authapi.GetPricingRulesRequestObject) (authapi.GetPricingRulesResponseObject, error)
+	AddRouteMargins(ctx context.Context, request authapi.AddRouteMarginsRequestObject) (authapi.AddRouteMarginsResponseObject, error)
+	UpdatePricingAutomation(ctx context.Context, request authapi.UpdatePricingAutomationRequestObject) (authapi.UpdatePricingAutomationResponseObject, error)
+	GetCompanyIdentity(ctx context.Context, request authapi.GetCompanyIdentityRequestObject) (authapi.GetCompanyIdentityResponseObject, error)
+	UpdateCompanyIdentity(ctx context.Context, request authapi.UpdateCompanyIdentityRequestObject) (authapi.UpdateCompanyIdentityResponseObject, error)
+	UploadLetterheadLogo(ctx context.Context, request authapi.UploadLetterheadLogoRequestObject) (authapi.UploadLetterheadLogoResponseObject, error)
+	RemoveLetterheadLogo(ctx context.Context, request authapi.RemoveLetterheadLogoRequestObject) (authapi.RemoveLetterheadLogoResponseObject, error)
+	GetConnectorOverview(ctx context.Context, request authapi.GetConnectorOverviewRequestObject) (authapi.GetConnectorOverviewResponseObject, error)
+	GetRepairOverview(ctx context.Context, request authapi.GetRepairOverviewRequestObject) (authapi.GetRepairOverviewResponseObject, error)
 }
 
 // errWebNotWired means cmd/server forgot the post-build Web assignment —
@@ -56,4 +66,84 @@ func (e *Endpoints) GetQuoteDetail(ctx context.Context, req authapi.GetQuoteDeta
 		return nil, errWebNotWired
 	}
 	return e.Web.GetQuoteDetail(ctx, req)
+}
+
+// ListNetRateTables forwards to the injected WebAPI.
+func (e *Endpoints) ListNetRateTables(ctx context.Context, req authapi.ListNetRateTablesRequestObject) (authapi.ListNetRateTablesResponseObject, error) {
+	if e.Web == nil {
+		return nil, errWebNotWired
+	}
+	return e.Web.ListNetRateTables(ctx, req)
+}
+
+// GetPricingRules forwards to the injected WebAPI.
+func (e *Endpoints) GetPricingRules(ctx context.Context, req authapi.GetPricingRulesRequestObject) (authapi.GetPricingRulesResponseObject, error) {
+	if e.Web == nil {
+		return nil, errWebNotWired
+	}
+	return e.Web.GetPricingRules(ctx, req)
+}
+
+// AddRouteMargins forwards to the injected WebAPI.
+func (e *Endpoints) AddRouteMargins(ctx context.Context, req authapi.AddRouteMarginsRequestObject) (authapi.AddRouteMarginsResponseObject, error) {
+	if e.Web == nil {
+		return nil, errWebNotWired
+	}
+	return e.Web.AddRouteMargins(ctx, req)
+}
+
+// UpdatePricingAutomation forwards to the injected WebAPI.
+func (e *Endpoints) UpdatePricingAutomation(ctx context.Context, req authapi.UpdatePricingAutomationRequestObject) (authapi.UpdatePricingAutomationResponseObject, error) {
+	if e.Web == nil {
+		return nil, errWebNotWired
+	}
+	return e.Web.UpdatePricingAutomation(ctx, req)
+}
+
+// GetCompanyIdentity forwards to the injected WebAPI.
+func (e *Endpoints) GetCompanyIdentity(ctx context.Context, req authapi.GetCompanyIdentityRequestObject) (authapi.GetCompanyIdentityResponseObject, error) {
+	if e.Web == nil {
+		return nil, errWebNotWired
+	}
+	return e.Web.GetCompanyIdentity(ctx, req)
+}
+
+// UpdateCompanyIdentity forwards to the injected WebAPI.
+func (e *Endpoints) UpdateCompanyIdentity(ctx context.Context, req authapi.UpdateCompanyIdentityRequestObject) (authapi.UpdateCompanyIdentityResponseObject, error) {
+	if e.Web == nil {
+		return nil, errWebNotWired
+	}
+	return e.Web.UpdateCompanyIdentity(ctx, req)
+}
+
+// UploadLetterheadLogo forwards to the injected WebAPI.
+func (e *Endpoints) UploadLetterheadLogo(ctx context.Context, req authapi.UploadLetterheadLogoRequestObject) (authapi.UploadLetterheadLogoResponseObject, error) {
+	if e.Web == nil {
+		return nil, errWebNotWired
+	}
+	return e.Web.UploadLetterheadLogo(ctx, req)
+}
+
+// RemoveLetterheadLogo forwards to the injected WebAPI.
+func (e *Endpoints) RemoveLetterheadLogo(ctx context.Context, req authapi.RemoveLetterheadLogoRequestObject) (authapi.RemoveLetterheadLogoResponseObject, error) {
+	if e.Web == nil {
+		return nil, errWebNotWired
+	}
+	return e.Web.RemoveLetterheadLogo(ctx, req)
+}
+
+// GetConnectorOverview forwards to the injected WebAPI.
+func (e *Endpoints) GetConnectorOverview(ctx context.Context, req authapi.GetConnectorOverviewRequestObject) (authapi.GetConnectorOverviewResponseObject, error) {
+	if e.Web == nil {
+		return nil, errWebNotWired
+	}
+	return e.Web.GetConnectorOverview(ctx, req)
+}
+
+// GetRepairOverview forwards to the injected WebAPI.
+func (e *Endpoints) GetRepairOverview(ctx context.Context, req authapi.GetRepairOverviewRequestObject) (authapi.GetRepairOverviewResponseObject, error) {
+	if e.Web == nil {
+		return nil, errWebNotWired
+	}
+	return e.Web.GetRepairOverview(ctx, req)
 }

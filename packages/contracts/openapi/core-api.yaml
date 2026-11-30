@@ -2530,6 +2530,11 @@ components:
       - expiring
       - expired
       - processing
+      # Go-side collision: `processing` also lives on InboxQuoteStatus, so
+      # without explicit names oapi-codegen prefixes every constant of BOTH
+      # enums — renaming the existing InboxQuoteStatus* references out from
+      # under handlers and tests.
+      x-enum-varnames: [RateTableActive, RateTableExpiring, RateTableExpired, RateTableProcessing]
     NetRateTable:
       type: object
       required:
