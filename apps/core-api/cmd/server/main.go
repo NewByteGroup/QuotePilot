@@ -457,6 +457,16 @@ func buildMux(cfg *platform.Config, store *platform.Store, authSrv, inboxSrv htt
 		platform.Authenticate(cfg)(webapi.OrgHints(authSrv))))
 	mux.Handle("POST /v1/session/organization", platform.Correlation(
 		platform.CheckOrigin(cfg)(platform.Authenticate(cfg)(authSrv))))
+	// PATCH /v1/me/preferences — user-scoped, not org-scoped: no
+	// ResolveTenant and no RequireRole, because the row it writes is the
+	// caller's own Layer A users row and membership says nothing about
+	// it. CheckOrigin guards it as the mutation it is, and OrgHints rides
+	// along because the 200 is a full Session — the handler resolves the
+	// active organization through the same header → qp_org →
+	// first-membership chain GET /v1/session uses.
+	mux.Handle("PATCH /v1/me/preferences", platform.Correlation(
+		platform.CheckOrigin(cfg)(
+			platform.Authenticate(cfg)(webapi.OrgHints(authSrv)))))
 	mux.Handle("GET /v1/inbox/quotes", platform.Correlation(
 		platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(authSrv))))
 	mux.Handle("GET /v1/quotes/{quoteId}", platform.Correlation(

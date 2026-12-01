@@ -178,7 +178,7 @@ func (q *sessionQuerier) consumeRow(args []any) pgx.Row {
 	}}
 }
 
-// profileRow answers SELECT id, email, full_name FROM
+// profileRow answers SELECT id, email, full_name, language FROM
 // app.get_user_profile($1): a known user scans its row, an unknown one hits
 // the pgx.ErrNoRows the Store maps to ok=false.
 func (q *sessionQuerier) profileRow(args []any) pgx.Row {
@@ -193,6 +193,10 @@ func (q *sessionQuerier) profileRow(args []any) pgx.Row {
 		}
 		*(dest[0].(*uuid.UUID)) = args[0].(uuid.UUID)
 		*(dest[1].(*string)) = p.email
+		// The real function's language column is NOT NULL DEFAULT 'pt'
+		// (migration 0023); the fake models the default because auth-suite
+		// rows never carry an explicit preference.
+		*(dest[3].(*string)) = "pt"
 		name := dest[2].(**string)
 		if p.fullName == "" {
 			*name = nil

@@ -973,4 +973,6 @@ type AppUser struct {
 	CreatedAt              pgtype.Timestamptz
 	// Argon2id PHC string for password login (ADR-005 amendment 2026-11-16). NULL means the account has no password set — the password path cannot authenticate it, by design. Written by qp_migrator-side provisioning until the set-password flow lands; qp_app only reads it through app.get_user_auth_by_email.
 	PasswordHash *string
+	// Language core-api uses for the texts it sends this user (web contract UserLanguage: pt, en, es). NOT NULL DEFAULT pt — the value the session handler hardcoded before this column existed. Written only through app.update_user_preferences; read through app.get_user_profile.
+	Language string
 }

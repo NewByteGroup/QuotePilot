@@ -7,17 +7,18 @@ import (
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/auth/authapi"
 )
 
-// WebAPI is the web v1 read surface the strict server delegates to —
+// WebAPI is the web v1 surface the strict server delegates to —
 // internal/webapi provides it (GET /v1/session, POST
-// /v1/session/organization, GET /v1/inbox/quotes, GET /v1/quotes/{id},
-// GET /v1/quotes/{id}/pdf and GET
+// /v1/session/organization, PATCH /v1/me/preferences, GET
+// /v1/inbox/quotes, GET /v1/quotes/{id}, GET /v1/quotes/{id}/pdf and GET
 // /v1/rfqs/{rfqId}/attachments/{attachmentId}/content).
 // oapi-codegen emits one StrictServerInterface for the whole contract, so
-// this surface must expose all six even though the handlers live in
+// this surface must expose all of them even though the handlers live in
 // their own package — the same seam shape as QuoteActions.
 type WebAPI interface {
 	GetSession(ctx context.Context, request authapi.GetSessionRequestObject) (authapi.GetSessionResponseObject, error)
 	SwitchOrganization(ctx context.Context, request authapi.SwitchOrganizationRequestObject) (authapi.SwitchOrganizationResponseObject, error)
+	UpdateUserPreferences(ctx context.Context, request authapi.UpdateUserPreferencesRequestObject) (authapi.UpdateUserPreferencesResponseObject, error)
 	ListInboxQuotes(ctx context.Context, request authapi.ListInboxQuotesRequestObject) (authapi.ListInboxQuotesResponseObject, error)
 	GetQuoteDetail(ctx context.Context, request authapi.GetQuoteDetailRequestObject) (authapi.GetQuoteDetailResponseObject, error)
 	GetQuotePdf(ctx context.Context, request authapi.GetQuotePdfRequestObject) (authapi.GetQuotePdfResponseObject, error)
@@ -54,6 +55,14 @@ func (e *Endpoints) SwitchOrganization(ctx context.Context, req authapi.SwitchOr
 		return nil, errWebNotWired
 	}
 	return e.Web.SwitchOrganization(ctx, req)
+}
+
+// UpdateUserPreferences forwards to the injected WebAPI.
+func (e *Endpoints) UpdateUserPreferences(ctx context.Context, req authapi.UpdateUserPreferencesRequestObject) (authapi.UpdateUserPreferencesResponseObject, error) {
+	if e.Web == nil {
+		return nil, errWebNotWired
+	}
+	return e.Web.UpdateUserPreferences(ctx, req)
 }
 
 // ListInboxQuotes forwards to the injected WebAPI.

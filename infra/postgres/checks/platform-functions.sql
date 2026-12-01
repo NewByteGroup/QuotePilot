@@ -144,7 +144,8 @@ BEGIN
     ('app.is_platform_admin(uuid)'),
     ('app.list_inbound_quarantine(integer, integer)'),
     ('app.update_organization_identity(text, text, text, text, text, text)'),
-    ('app.set_organization_letterhead_logo(text)')
+    ('app.set_organization_letterhead_logo(text)'),
+    ('app.update_user_preferences(uuid, text, text)')
   ) AS f(fn)
   WHERE to_regprocedure(f.fn) IS NOT NULL
     AND NOT has_function_privilege('qp_app', to_regprocedure(f.fn), 'EXECUTE');
@@ -187,7 +188,8 @@ BEGIN
         ('app.is_platform_admin(uuid)'),
         ('app.list_inbound_quarantine(integer, integer)'),
         ('app.update_organization_identity(text, text, text, text, text, text)'),
-        ('app.set_organization_letterhead_logo(text)')
+        ('app.set_organization_letterhead_logo(text)'),
+        ('app.update_user_preferences(uuid, text, text)')
       ) AS f(fn) WHERE to_regprocedure(f.fn) IS NOT NULL));
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION '[N] qp_app EXECUTE surface in app must equal the tenant-function allowlist; extra: %', bad;

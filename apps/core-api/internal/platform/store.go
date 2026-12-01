@@ -347,25 +347,47 @@ func (s *Store) ResolveInboundOrg(ctx context.Context, recipient string) (uuid.U
 	return *id, true, nil
 }
 
-// GetUserProfile returns the GET /me identity row. An unknown user is the
-// empty set, hence ok=false — not an error. full_name is nullable in the
-// schema; NULL maps to "".
+// GetUserProfile returns the GET /me identity row, language included
+// since migration 0023 — the web Session carries it on every answer, and
+// this is the one lookup the session builder already makes. An unknown
+// user is the empty set, hence ok=false — not an error. full_name is
+// nullable in the schema; NULL maps to "". language is NOT NULL by
+// construction, so it scans plain.
 //
-//	_, email, name, ok, err := store.GetUserProfile(ctx, userID)
-func (s *Store) GetUserProfile(ctx context.Context, userID uuid.UUID) (id uuid.UUID, email, fullName string, ok bool, err error) {
+//	_, email, name, language, ok, err := store.GetUserProfile(ctx, userID)
+func (s *Store) GetUserProfile(ctx context.Context, userID uuid.UUID) (id uuid.UUID, email, fullName, language string, ok bool, err error) {
 	var name *string
 	err = s.q.QueryRow(ctx,
-		`SELECT id, email, full_name FROM app.get_user_profile($1)`, userID).Scan(&id, &email, &name)
+		`SELECT id, email, full_name, language FROM app.get_user_profile($1)`, userID).Scan(&id, &email, &name, &language)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, "", "", false, nil
+		return uuid.Nil, "", "", "", false, nil
 	}
 	if err != nil {
-		return uuid.Nil, "", "", false, fmt.Errorf("platform: get_user_profile: %w", err)
+		return uuid.Nil, "", "", "", false, fmt.Errorf("platform: get_user_profile: %w", err)
 	}
 	if name == nil {
-		return id, email, "", true, nil
+		return id, email, "", language, true, nil
 	}
-	return id, email, *name, true, nil
+	return id, email, *name, language, true, nil
+}
+
+// UpdateUserPreferences writes the PATCH /v1/me/preferences patch through
+// app.update_user_preferences (migration 0023) — the only qp_app-side write
+// to the users row's preference columns, exactly as SetUserPassword is the
+// only one to the credential column. A nil pointer is the function's NULL
+// "leave it" convention, so the caller passes the validated patch verbatim;
+// the language CHECK is the database-side fence under the handler's own
+// validation.
+//
+//	err := store.UpdateUserPreferences(ctx, userID, name, language)
+func (s *Store) UpdateUserPreferences(ctx context.Context, userID uuid.UUID, fullName, language *string) error {
+	var one int
+	err := s.q.QueryRow(ctx,
+		`SELECT 1 FROM app.update_user_preferences($1, $2, $3)`, userID, fullName, language).Scan(&one)
+	if err != nil {
+		return fmt.Errorf("platform: update_user_preferences: %w", err)
+	}
+	return nil
 }
 
 // IsPlatformAdmin is the RequirePlatformAdmin gate's per-request flag read

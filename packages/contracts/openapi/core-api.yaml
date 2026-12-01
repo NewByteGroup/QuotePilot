@@ -642,6 +642,51 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /v1/me/preferences:
+    patch:
+      operationId: updateUserPreferences
+      tags: [web]
+      summary: Update the display name or language of the signed-in user.
+      description: |
+        Send only the fields to change (`minProperties: 1` — an empty
+        patch is a 400, not a no-op). The write is user-scoped: it goes
+        through the Layer A `update_user_preferences` accessor on the
+        caller's own row, so the route mounts no tenant resolution and
+        no role gate — `Authenticate` plus `CheckOrigin`, the mutation
+        chain the cookie transport needs. The language is stored
+        server-side and used for every text core-api sends to this
+        user; the email is synced from the identity provider and cannot
+        be changed here. The 200 is the same rebuilt Session GET
+        /v1/session answers — active organization included — so the
+        caller's cache update is one write, and the same org-hint
+        fallback chain (header, then `qp_org`, then first membership)
+        resolves which organization is active; the same chain's 400 and
+        404 failure classes apply after a valid patch exactly as they
+        do on the read.
+      security:
+        - qpAccess: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserPreferencesRequest'
+      responses:
+        '200':
+          description: Session with the updated user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /v1/inbox/quotes:
     get:
       operationId: listInboxQuotes
@@ -1965,6 +2010,16 @@ components:
       type: string
       description: Language core-api uses for the texts it sends to this user.
       enum: [pt, en, es]
+    UpdateUserPreferencesRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        language:
+          $ref: '#/components/schemas/UserLanguage'
     SessionOrganization:
       type: object
       required: [id, name, planName, inboundAddress]

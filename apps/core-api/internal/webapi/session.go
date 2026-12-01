@@ -184,7 +184,7 @@ func (r switchOK) VisitSwitchOrganizationResponse(w http.ResponseWriter) error {
 // resolved active index → per-org registry rows. header/cookie are the
 // already-extracted org hints ("" = absent).
 func (e *Endpoints) sessionFor(ctx context.Context, userID uuid.UUID, header, cookie string) (authapi.Session, sessionFail, error) {
-	_, email, fullName, found, err := e.store.GetUserProfile(ctx, userID)
+	_, email, fullName, language, found, err := e.store.GetUserProfile(ctx, userID)
 	if err != nil {
 		return authapi.Session{}, failNone, fmt.Errorf("webapi: session: profile %s: %w", userID, err)
 	}
@@ -207,7 +207,7 @@ func (e *Endpoints) sessionFor(ctx context.Context, userID uuid.UUID, header, co
 		return authapi.Session{}, failNone, err
 	}
 	return authapi.Session{
-		User:          sessionUser(userID, email, fullName, memberships, active),
+		User:          sessionUser(userID, email, fullName, language, memberships, active),
 		Organization:  orgs[active],
 		Organizations: orgs,
 	}, failNone, nil
@@ -287,9 +287,11 @@ const planNameV1 = "standard"
 // back to the mailbox local part when full_name is NULL (name is minLength
 // 1 — the email itself is the last resort so the field is never empty);
 // role is the active org's membership rolled onto the web's two-value
-// enum; language is the product default until a preferences endpoint owns
-// it (the pilot's forwarders are Brazilian — pt).
-func sessionUser(userID uuid.UUID, email, fullName string, ms []platform.Membership, active int) authapi.SessionUser {
+// enum; language is the stored preference — the migration-0023 column is
+// NOT NULL with the enum CHECK behind it, so the cast can never emit a
+// value off the contract. Rows older than the column read the 'pt'
+// default, which is exactly what the hardcoded constant served before.
+func sessionUser(userID uuid.UUID, email, fullName, language string, ms []platform.Membership, active int) authapi.SessionUser {
 	em := openapi_types.Email(email)
 	return authapi.SessionUser{
 		ID:                openapi_types.UUID(userID),
@@ -297,7 +299,7 @@ func sessionUser(userID uuid.UUID, email, fullName string, ms []platform.Members
 		Email:             &em,
 		Role:              sessionRole(ms[active].Role),
 		OrganizationCount: len(ms),
-		Language:          authapi.Pt,
+		Language:          authapi.UserLanguage(language),
 	}
 }
 
