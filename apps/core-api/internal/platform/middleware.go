@@ -310,7 +310,7 @@ func defaultOrgHint(store *Store, r *http.Request) (uuid.UUID, bool, error) {
 	if !ok {
 		return uuid.Nil, false, nil
 	}
-	_, email, _, found, err := store.GetUserProfile(r.Context(), userID)
+	_, email, _, _, found, err := store.GetUserProfile(r.Context(), userID)
 	if err != nil {
 		return uuid.Nil, false, fmt.Errorf("platform: default org: profile %s: %w", userID, err)
 	}

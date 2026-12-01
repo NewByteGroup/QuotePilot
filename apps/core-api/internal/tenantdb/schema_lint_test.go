@@ -98,6 +98,7 @@ var tenantFunctions = []string{
 	"app.list_inbound_quarantine(integer, integer)",
 	"app.update_organization_identity(text, text, text, text, text, text)",
 	"app.set_organization_letterhead_logo(text)",
+	"app.update_user_preferences(uuid, text, text)",
 }
 
 // platformFunctions are the platform path's SECURITY DEFINER surface;
@@ -301,7 +302,7 @@ func TestSchemaLintGrants(t *testing.T) {
 	for sig, want := range map[string]string{
 		"app.list_memberships_for_email(text)":        "TABLE(organization_id uuid, name text, slug text, role membership_role)",
 		"app.rotate_session(text, text, timestamptz)": "TABLE(session_id uuid, user_id uuid, rotated boolean)",
-		"app.get_user_profile(uuid)":                  "TABLE(id uuid, email text, full_name text)",
+		"app.get_user_profile(uuid)":                  "TABLE(id uuid, email text, full_name text, language text)",
 		"app.get_user_auth_by_email(text)":            "TABLE(id uuid, password_hash text)",
 		"app.read_mail_outbox(uuid)":                  "TABLE(link_url text, recipient_email text, expires_at timestamp with time zone, purpose text)",
 	} {

@@ -1632,6 +1632,13 @@ type UpdatePricingAutomationRequest struct {
 	Enabled bool `json:"enabled"`
 }
 
+// UpdateUserPreferencesRequest defines model for UpdateUserPreferencesRequest.
+type UpdateUserPreferencesRequest struct {
+	// Language Language core-api uses for the texts it sends to this user.
+	Language *UserLanguage `json:"language,omitempty"`
+	Name     *string       `json:"name,omitempty"`
+}
+
 // UsdDisplay Internal USD equivalent pinned to the quote version; not a billing currency.
 type UsdDisplay struct {
 	Margin        Money            `json:"margin"`
@@ -1930,6 +1937,9 @@ type EditQuoteJSONRequestBody = EditQuoteRequest
 // RejectQuoteJSONRequestBody defines body for RejectQuote for application/json ContentType.
 type RejectQuoteJSONRequestBody = RejectQuoteRequest
 
+// UpdateUserPreferencesJSONRequestBody defines body for UpdateUserPreferences for application/json ContentType.
+type UpdateUserPreferencesJSONRequestBody = UpdateUserPreferencesRequest
+
 // UpdateCompanyIdentityJSONRequestBody defines body for UpdateCompanyIdentity for application/json ContentType.
 type UpdateCompanyIdentityJSONRequestBody = UpdateCompanyIdentityRequest
 
@@ -2057,6 +2067,9 @@ type ServerInterface interface {
 	// ListInboxQuotes Quotes in the inbox of the active organization.
 	// (GET /v1/inbox/quotes)
 	ListInboxQuotes(w http.ResponseWriter, r *http.Request, params ListInboxQuotesParams)
+	// UpdateUserPreferences Update the display name or language of the signed-in user.
+	// (PATCH /v1/me/preferences)
+	UpdateUserPreferences(w http.ResponseWriter, r *http.Request)
 	// GetCompanyIdentity Company identity used on outgoing quote emails and the PDF letterhead
 	// (GET /v1/organization/identity)
 	GetCompanyIdentity(w http.ResponseWriter, r *http.Request, params GetCompanyIdentityParams)
@@ -2575,6 +2588,20 @@ func (siw *ServerInterfaceWrapper) ListInboxQuotes(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListInboxQuotes(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateUserPreferences operation middleware
+func (siw *ServerInterfaceWrapper) UpdateUserPreferences(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateUserPreferences(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3332,6 +3359,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/quotes/{id}/reject", wrapper.RejectQuote)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/session", wrapper.GetSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/session/organization", wrapper.SwitchOrganization)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/me/preferences", wrapper.UpdateUserPreferences)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/inbox/quotes", wrapper.ListInboxQuotes)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/quotes/{quoteId}", wrapper.GetQuoteDetail)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/quotes/{quoteId}/pdf", wrapper.GetQuotePdf)
@@ -4512,6 +4540,84 @@ func (response ListInboxQuotes500JSONResponse) VisitListInboxQuotesResponse(w ht
 	return err
 }
 
+type UpdateUserPreferencesRequestObject struct {
+	Body *UpdateUserPreferencesJSONRequestBody
+}
+
+type UpdateUserPreferencesResponseObject interface {
+	VisitUpdateUserPreferencesResponse(w http.ResponseWriter) error
+}
+
+type UpdateUserPreferences200JSONResponse Session
+
+func (response UpdateUserPreferences200JSONResponse) VisitUpdateUserPreferencesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUserPreferences400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateUserPreferences400JSONResponse) VisitUpdateUserPreferencesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUserPreferences401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateUserPreferences401JSONResponse) VisitUpdateUserPreferencesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUserPreferences404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateUserPreferences404JSONResponse) VisitUpdateUserPreferencesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUserPreferences500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response UpdateUserPreferences500JSONResponse) VisitUpdateUserPreferencesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetCompanyIdentityRequestObject struct {
 	Params GetCompanyIdentityParams
 }
@@ -5491,6 +5597,9 @@ type StrictServerInterface interface {
 	// ListInboxQuotes Quotes in the inbox of the active organization.
 	// (GET /v1/inbox/quotes)
 	ListInboxQuotes(ctx context.Context, request ListInboxQuotesRequestObject) (ListInboxQuotesResponseObject, error)
+	// UpdateUserPreferences Update the display name or language of the signed-in user.
+	// (PATCH /v1/me/preferences)
+	UpdateUserPreferences(ctx context.Context, request UpdateUserPreferencesRequestObject) (UpdateUserPreferencesResponseObject, error)
 	// GetCompanyIdentity Company identity used on outgoing quote emails and the PDF letterhead
 	// (GET /v1/organization/identity)
 	GetCompanyIdentity(ctx context.Context, request GetCompanyIdentityRequestObject) (GetCompanyIdentityResponseObject, error)
@@ -6013,6 +6122,37 @@ func (sh *strictHandler) ListInboxQuotes(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListInboxQuotesResponseObject); ok {
 		if err := validResponse.VisitListInboxQuotesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateUserPreferences operation middleware
+func (sh *strictHandler) UpdateUserPreferences(w http.ResponseWriter, r *http.Request) {
+	var request UpdateUserPreferencesRequestObject
+
+	var body UpdateUserPreferencesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateUserPreferences(ctx, request.(UpdateUserPreferencesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateUserPreferences")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateUserPreferencesResponseObject); ok {
+		if err := validResponse.VisitUpdateUserPreferencesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

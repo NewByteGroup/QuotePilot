@@ -402,6 +402,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update the display name or language of the signed-in user.
+         * @description Send only the fields to change (`minProperties: 1` — an empty
+         *     patch is a 400, not a no-op). The write is user-scoped: it goes
+         *     through the Layer A `update_user_preferences` accessor on the
+         *     caller's own row, so the route mounts no tenant resolution and
+         *     no role gate — `Authenticate` plus `CheckOrigin`, the mutation
+         *     chain the cookie transport needs. The language is stored
+         *     server-side and used for every text core-api sends to this
+         *     user; the email is synced from the identity provider and cannot
+         *     be changed here. The 200 is the same rebuilt Session GET
+         *     /v1/session answers — active organization included — so the
+         *     caller's cache update is one write, and the same org-hint
+         *     fallback chain (header, then `qp_org`, then first membership)
+         *     resolves which organization is active; the same chain's 400 and
+         *     404 failure classes apply after a valid patch exactly as they
+         *     do on the read.
+         */
+        patch: operations["updateUserPreferences"];
+        trace?: never;
+    };
     "/v1/inbox/quotes": {
         parameters: {
             query?: never;
@@ -1206,6 +1240,10 @@ export interface components {
          * @enum {string}
          */
         UserLanguage: "pt" | "en" | "es";
+        UpdateUserPreferencesRequest: {
+            name?: string;
+            language?: components["schemas"]["UserLanguage"];
+        };
         SessionOrganization: {
             /** Format: uuid */
             id: string;
@@ -2274,6 +2312,34 @@ export interface operations {
         };
         responses: {
             /** @description Session with the new active organization. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateUserPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUserPreferencesRequest"];
+            };
+        };
+        responses: {
+            /** @description Session with the updated user. */
             200: {
                 headers: {
                     [name: string]: unknown;

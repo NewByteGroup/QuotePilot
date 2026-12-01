@@ -69,15 +69,18 @@ func TestSchemaEnforcementAuthLookup(t *testing.T) {
 		`SELECT app.find_user_by_email($1)`, "nobody-"+uuid.NewString()+"@test.dev").Scan(&found))
 	assert.Nil(t, found, "unknown email must return NULL")
 
-	// get_user_profile returns exactly the documented columns.
+	// get_user_profile returns exactly the documented columns — language
+	// rides along since migration 0023, defaulting to pt on a row no
+	// preferences write has ever touched.
 	var profID uuid.UUID
-	var profEmail, profName string
+	var profEmail, profName, profLanguage string
 	require.NoError(t, db.Pool().QueryRow(ctx,
-		`SELECT id, email, full_name FROM app.get_user_profile($1)`,
-		userID.String()).Scan(&profID, &profEmail, &profName))
+		`SELECT id, email, full_name, language FROM app.get_user_profile($1)`,
+		userID.String()).Scan(&profID, &profEmail, &profName, &profLanguage))
 	assert.Equal(t, userID, profID)
 	assert.Equal(t, userEmail, profEmail)
 	assert.Equal(t, "Auth Lookup", profName)
+	assert.Equal(t, "pt", profLanguage)
 	var profileRows int
 	require.NoError(t, db.Pool().QueryRow(ctx,
 		`SELECT count(*) FROM app.get_user_profile($1)`, uuid.NewString()).Scan(&profileRows))

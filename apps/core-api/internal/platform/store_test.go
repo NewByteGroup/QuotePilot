@@ -237,22 +237,56 @@ func TestStoreGetUserProfile(t *testing.T) {
 	email := uniqueEmail("store-profile")
 	userID := seedUser(t, email, "Profile User")
 
-	id, gotEmail, gotName, ok, err := store.GetUserProfile(ctx, userID)
+	id, gotEmail, gotName, gotLanguage, ok, err := store.GetUserProfile(ctx, userID)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, userID, id)
 	assert.Equal(t, email, gotEmail)
 	assert.Equal(t, "Profile User", gotName)
+	assert.Equal(t, "pt", gotLanguage, "the migration-0023 default serves until a preferences write")
 
 	nullNameID := seedUser(t, uniqueEmail("store-noname"), "")
-	_, _, gotName, ok, err = store.GetUserProfile(ctx, nullNameID)
+	_, _, gotName, _, ok, err = store.GetUserProfile(ctx, nullNameID)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "", gotName, "NULL full_name maps to empty string")
 
-	_, _, _, ok, err = store.GetUserProfile(ctx, uuid.New())
+	_, _, _, _, ok, err = store.GetUserProfile(ctx, uuid.New())
 	require.NoError(t, err)
 	assert.False(t, ok, "unknown user must be ok=false")
+}
+
+// TestStoreUpdateUserPreferences proves the writer's NULL-means-keep
+// contract against real Postgres: a name-only patch leaves the language
+// untouched, a language-only patch leaves the name, and a full patch
+// moves both — each read back through GetUserProfile.
+func TestStoreUpdateUserPreferences(t *testing.T) {
+	store := newStore(t)
+	ctx := context.Background()
+
+	userID := seedUser(t, uniqueEmail("store-prefs"), "Prefs User")
+	str := func(s string) *string { return &s }
+
+	require.NoError(t, store.UpdateUserPreferences(ctx, userID, str("Renamed User"), nil))
+	_, _, gotName, gotLanguage, ok, err := store.GetUserProfile(ctx, userID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "Renamed User", gotName)
+	assert.Equal(t, "pt", gotLanguage, "a nil language keeps the stored value")
+
+	require.NoError(t, store.UpdateUserPreferences(ctx, userID, nil, str("en")))
+	_, _, gotName, gotLanguage, ok, err = store.GetUserProfile(ctx, userID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "Renamed User", gotName, "a nil name keeps the stored value")
+	assert.Equal(t, "en", gotLanguage)
+
+	require.NoError(t, store.UpdateUserPreferences(ctx, userID, str("Final User"), str("es")))
+	_, _, gotName, gotLanguage, ok, err = store.GetUserProfile(ctx, userID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "Final User", gotName)
+	assert.Equal(t, "es", gotLanguage)
 }
 
 // TestStoreListMembershipsForEmail proves the org-switcher shape: name and

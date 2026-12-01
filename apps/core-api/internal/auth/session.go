@@ -158,7 +158,7 @@ func (e *Endpoints) loadProfile(
 	tx *platform.Store,
 	userID uuid.UUID,
 ) (authapi.UserProfile, []authapi.Membership, error) {
-	id, email, fullName, ok, err := tx.GetUserProfile(ctx, userID)
+	id, email, fullName, _, ok, err := tx.GetUserProfile(ctx, userID)
 	if err != nil {
 		return authapi.UserProfile{}, nil, fmt.Errorf("auth: get user profile: %w", err)
 	}

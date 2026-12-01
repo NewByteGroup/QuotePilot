@@ -75,6 +75,7 @@ func newRig(t *testing.T, now time.Time) *rig {
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/session", platform.Authenticate(cfg)(webapi.OrgHints(srv)))
 	mux.Handle("POST /v1/session/organization", platform.Authenticate(cfg)(srv))
+	mux.Handle("PATCH /v1/me/preferences", platform.Authenticate(cfg)(webapi.OrgHints(srv)))
 	mux.Handle("GET /v1/inbox/quotes", platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(srv)))
 	mux.Handle("GET /v1/quotes/{quoteId}", platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(srv)))
 	mux.Handle("GET /v1/quotes/{quoteId}/pdf", platform.Authenticate(cfg)(platform.ResolveTenantDefault(store)(srv)))
@@ -114,6 +115,25 @@ func (r *rig) post(t *testing.T, userID uuid.UUID, path, body string) *httptest.
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(r.accessCookie(t, userID))
+	rec := httptest.NewRecorder()
+	r.mux.ServeHTTP(rec, req)
+	return rec
+}
+
+// patch serves an authenticated JSON PATCH — post's twin for the
+// preferences route, with the optional org transports get already knows
+// because the 200 is a full Session resolved off the same hints.
+func (r *rig) patch(t *testing.T, userID uuid.UUID, path, body, orgHeader string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPatch, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(r.accessCookie(t, userID))
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	if orgHeader != "" {
+		req.Header.Set("X-Organization-Id", orgHeader)
+	}
 	rec := httptest.NewRecorder()
 	r.mux.ServeHTTP(rec, req)
 	return rec
