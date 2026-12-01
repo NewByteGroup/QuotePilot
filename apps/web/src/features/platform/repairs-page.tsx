@@ -12,7 +12,6 @@ import {
 } from '@/components/ui/table'
 import { formatReceivedAt } from '@/features/inbox/format'
 import { formatTime } from '@/lib/format'
-import { MOCK_ENABLED } from '@/lib/mock-flag'
 
 import { RepairTimeline } from './repair-timeline'
 
@@ -54,7 +53,7 @@ export function RepairsPage() {
     <main className="min-w-0 flex-1 space-y-5 p-6">
       <PageHeader
         title="Auto-reparo"
-        subtitle={`Agente de reparo automático · histórico e auditoria de sessões${MOCK_ENABLED ? ' · dados simulados' : ''}`}
+        subtitle="Agente de reparo automático · histórico e auditoria de sessões"
       />
       {data ? (
         <>

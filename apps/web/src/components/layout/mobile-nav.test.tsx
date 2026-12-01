@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import { renderApp } from '@/test/render'
+import { installConnectorOverviewFixture } from '@/test/settings-fixtures'
 
 // Tests load no CSS, so the `hidden`/`lg:` Tailwind classes hide nothing: the
 // mobile top bar and the desktop aside are always in the DOM. Scope assertions
@@ -34,6 +35,7 @@ describe('Menu mobile', () => {
   })
 
   it('navigates and closes the drawer when a link is clicked', async () => {
+    installConnectorOverviewFixture()
     renderApp('/')
     const user = userEvent.setup()
 

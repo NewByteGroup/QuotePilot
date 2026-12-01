@@ -38,9 +38,6 @@ describe('Identidade da empresa', () => {
     expect(
       within(screen.getByRole('complementary')).getByText('Atlântico Cargo S.A.'),
     ).toBeVisible()
-    expect(
-      localStorage.getItem('quotepilot.mock.company-identity.3b4c5d6e-7f80-4912-a3b4-c5d6e7f80001'),
-    ).toContain('Atlântico Cargo S.A.')
   })
 
   it('stages the primary color until saved', async () => {
@@ -75,6 +72,7 @@ describe('Identidade da empresa', () => {
     // the test spies on FormData.append to assert the File the app actually sends.
     const appendSpy = vi.spyOn(FormData.prototype, 'append')
     let contentType: string | null = null
+    renderApp('/tarifas/identidade')
     server.use(
       http.put('*/v1/organization/identity/letterhead-logo', ({ request }) => {
         contentType = request.headers.get('content-type')
@@ -84,7 +82,6 @@ describe('Identidade da empresa', () => {
         })
       }),
     )
-    renderApp('/tarifas/identidade')
     const user = userEvent.setup()
 
     const logo = new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], 'logo.svg', {

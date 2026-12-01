@@ -3,9 +3,14 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import { renderApp } from '@/test/render'
+import {
+  installConnectorOverviewFixture,
+  installRepairOverviewFixture,
+} from '@/test/settings-fixtures'
 
 describe('Platform screens', () => {
   it('shows connector health and the live repair', async () => {
+    installConnectorOverviewFixture()
     renderApp('/conectores')
 
     const tcp = await screen.findByRole('article', { name: 'TCP Paranaguá · landside' })
@@ -15,6 +20,7 @@ describe('Platform screens', () => {
   })
 
   it('shows the repair queue and session history', async () => {
+    installRepairOverviewFixture()
     renderApp('/auto-reparo')
 
     expect(await screen.findByText('timeout na coleta')).toBeInTheDocument()
