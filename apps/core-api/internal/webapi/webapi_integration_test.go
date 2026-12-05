@@ -570,7 +570,7 @@ func TestQuoteDetail(t *testing.T) {
 	assert.Equal(t, "Detail Co", d.Quote.CustomerName)
 	assert.Equal(t, authapi.ReadyToSend, d.Quote.Status)
 	require.NotNil(t, d.Quote.EstimatedTotal)
-	assert.Equal(t, "2070", d.Quote.EstimatedTotal.Amount, "sellTotal leads on the freight currency")
+	assert.Equal(t, "2070", d.Quote.EstimatedTotal.Amount, "the frozen v1 rollup leads on the freight currency")
 	assert.Equal(t, "USD", d.Quote.EstimatedTotal.Currency)
 
 	// Email block.
