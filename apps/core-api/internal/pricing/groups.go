@@ -234,8 +234,7 @@ func isPreCarriage(code string) bool {
 // '-' or ' ' as word boundaries.
 func isCodeSep(r rune) bool { return r == '_' || r == '-' || r == ' ' }
 
-// buildTerminal prices TERMINAL_STORAGE_THC for imports: the CIF base
-// (converted at the customs rate) selects the destination fee band, and
+// buildTerminal prices TERMINAL_STORAGE_THC for imports: the canonical USD CIF base selects the destination fee band, and
 // scoped fixed fees add on (spec §4 steps 5-6). needsDeclared marks the
 // matrix rows where no freight is payable — the CIF family and
 // requested DAP/DPU — so the band can only be sized from the
@@ -272,10 +271,11 @@ func (a *assembly) emitBand(freight []candLine, needsDeclared bool) {
 	a.emitPass(c)
 }
 
-// cifBase computes (cargo + freight + insurance) converted per
-// component at the customs rate (spec §4 step 6, §6). declared reports
-// whether declared freight fed the base (DECLARED_BASIS flag); a stale
-// customs rate still applies but warns — no line carries the flag.
+// cifBase computes (cargo + freight + insurance) in canonical USD,
+// converting each component through the unspread PTAX pivot. The base
+// is a valuation input for band selection, not a carrier-charged sell
+// line, so the carrier safety spread does not apply to it. declared
+// reports whether declared freight fed the base (DECLARED_BASIS flag).
 func (a *assembly) cifBase(freight []candLine, needsDeclared bool) (decimal.Decimal, bool, bool) {
 	if !a.cifInputsPresent(needsDeclared) {
 		return decimal.Zero, false, false
@@ -284,11 +284,7 @@ func (a *assembly) cifBase(freight []candLine, needsDeclared bool) (decimal.Deci
 	if !c.add(a.in.CargoValue, a.in.CargoCurrency) ||
 		!c.addFreight(a.in, freight) ||
 		!c.addDeclared(a.in.DeclaredInsurance) {
-		a.reason(ReasonMissingCustomsFX)
 		return decimal.Zero, false, false
-	}
-	if c.stale {
-		a.warn("CUSTOMS_FX_STALE")
 	}
 	return roundMoney(c.total), c.declared, true
 }
@@ -312,33 +308,27 @@ func (a *assembly) cifInputsPresent(needsDeclared bool) bool {
 	return ok
 }
 
-// cifAcc accumulates the CIF base in BRL, converting each component at
-// the customs rate; declared records DECLARED_BASIS provenance and
-// stale remembers whether any applied customs rate was STALE_FX.
+// cifAcc accumulates the CIF base in canonical USD, converting each
+// component through the unspread canonical PTAX pivot; declared records
+// DECLARED_BASIS provenance.
 type cifAcc struct {
 	fxr      *fxResolver
 	total    decimal.Decimal
 	declared bool
-	stale    bool
 }
 
 func (c *cifAcc) add(amount decimal.Decimal, ccy string) bool {
 	// A known zero contributes nothing and resolves no rate — otherwise
 	// a zero declared in a rate-less currency raises a spurious
-	// MISSING_CUSTOMS_FX (PR15 review).
+	// MISSING_FX (PR15 review).
 	if amount.IsZero() {
 		return true
 	}
-	rate, flags, ok := c.fxr.customs(ccy)
+	conv, _, ok := c.fxr.resolve(false, ccy)
 	if !ok {
 		return false
 	}
-	for _, f := range flags {
-		if f == FlagStaleFX {
-			c.stale = true
-		}
-	}
-	c.total = c.total.Add(amount.Mul(rate))
+	c.total = c.total.Add(conv.usd(amount))
 	return true
 }
 
@@ -380,11 +370,11 @@ const (
 	bandPriced                      // a priced band is ready to emit
 )
 
-// bandCand picks the destination fee band for the CIF base (spec §4
+// bandCand picks the destination fee band for the canonical USD CIF base (spec §4
 // step 5): normalized location match, CIFMin <= base < CIFMax, optional
 // weight/volume minimums, first period only (Q9).
-func bandCand(in Input, cifBaseBRL decimal.Decimal, fxr *fxResolver) (candLine, bandOutcome) {
-	b, ok := pickBand(in, cifBaseBRL)
+func bandCand(in Input, cifBaseUSD decimal.Decimal, fxr *fxResolver) (candLine, bandOutcome) {
+	b, ok := pickBand(in, cifBaseUSD)
 	if !ok {
 		return candLine{}, bandNoMatch
 	}
@@ -405,10 +395,10 @@ func bandCand(in Input, cifBaseBRL decimal.Decimal, fxr *fxResolver) (candLine, 
 
 // pickBand returns the matching band for the first period only (Q9):
 // smallest PeriodDays, snapshot id as the deterministic tiebreaker.
-func pickBand(in Input, cifBaseBRL decimal.Decimal) (FeeBand, bool) {
+func pickBand(in Input, cifBaseUSD decimal.Decimal) (FeeBand, bool) {
 	matches := make([]FeeBand, 0, len(in.Snapshots))
 	for _, b := range in.Snapshots {
-		if bandMatches(b, in, cifBaseBRL) {
+		if bandMatches(b, in, cifBaseUSD) {
 			matches = append(matches, b)
 		}
 	}
@@ -426,11 +416,11 @@ func pickBand(in Input, cifBaseBRL decimal.Decimal) (FeeBand, bool) {
 
 // bandMatches implements the band predicate: normalized destination
 // LOCODE, half-open CIF range, and min bounds only when set.
-func bandMatches(b FeeBand, in Input, cifBaseBRL decimal.Decimal) bool {
+func bandMatches(b FeeBand, in Input, cifBaseUSD decimal.Decimal) bool {
 	if normalizeLocode(b.Location) != normalizeLocode(in.DestLOCODE) {
 		return false
 	}
-	if cifBaseBRL.LessThan(b.CIFMin) || !cifBaseBRL.LessThan(b.CIFMax) {
+	if cifBaseUSD.LessThan(b.CIFMin) || !cifBaseUSD.LessThan(b.CIFMax) {
 		return false
 	}
 	if b.WeightMinKg != nil && in.GrossKg.LessThan(*b.WeightMinKg) {

@@ -28,7 +28,7 @@ func Price(in Input, clock func() time.Time) (Output, error) {
 	if err := in.validate(); err != nil {
 		return Output{}, err
 	}
-	out := Output{Status: StatusComplete, InputsHash: hashInput(in)}
+	out := Output{EnvelopeVersion: EnvelopeVersion2, Status: StatusComplete, InputsHash: hashInput(in)}
 	g, early := requiredGroups(in)
 	if early != nil {
 		return earlyOutput(out, early), nil
@@ -343,7 +343,7 @@ func (a *assembly) missingFreight(v offerVerdict, res freightResult) {
 // emitPass appends a pass-through line (sell = rounded cost, spec §5);
 // the original-currency sell is the same rounded amount.
 func (a *assembly) emitPass(c candLine) {
-	a.lines = append(a.lines, toLine(c, passThroughSell(c), passThroughSellOriginal(c)))
+	a.lines = append(a.lines, toLine(c, passThroughSell(c)))
 }
 
 func freightMissingParam(m Modal) string {
@@ -353,61 +353,44 @@ func freightMissingParam(m Modal) string {
 	return string(CategoryIntlFreight)
 }
 
-// freightFloorBRL converts min_markup_usd x containers through USD's
-// carrier-path rate (spec §5; identical to the line-currency formula
-// for USD freight). A missing USD rate is a MISSING_FX data gap. The
-// lookup's flags (e.g. FX_FALLBACK) are returned so the freight lines
-// can carry them.
-func (a *assembly) freightFloorBRL() (decimal.Decimal, []string) {
-	// A nil or zero floor can never bind, so it resolves no USD rate —
-	// otherwise a BRL-freight quote without USD rates would report a
-	// spurious MISSING_FX:USD (PR15).
+// freightFloorUSD is the RFC-001 §9 floor in its native unit:
+// min_markup_usd x containers. Envelope v2 prices in USD, so the floor
+// needs no conversion leg and a nil/zero floor simply cannot bind.
+func (a *assembly) freightFloorUSD() decimal.Decimal {
 	if a.in.Modal != ModalFCL || a.in.MinMarkupUSD == nil || a.in.MinMarkupUSD.IsZero() {
-		return decimal.Zero, nil
-	}
-	rate, flags, ok := a.fxr.resolve(true, "USD")
-	if !ok {
-		return decimal.Zero, nil
+		return decimal.Zero
 	}
 	units := decimal.NewFromInt(int64(a.in.ContainerCount))
-	return a.in.MinMarkupUSD.Mul(units).Mul(rate), flags
+	return a.in.MinMarkupUSD.Mul(units)
 }
 
 // priceFreightWinners computes the aggregate sell (FCL floor formula /
 // AIR base markup) and distributes it across the winning lines (§7).
 func (a *assembly) priceFreightWinners(winners []candLine) {
-	floor, floorFlags := a.freightFloorBRL()
+	floor := a.freightFloorUSD()
 	weights := make([]decimal.Decimal, len(winners))
 	for i, c := range winners {
-		weights[i] = c.netBRL()
+		weights[i] = c.netUSD()
 	}
 	sells, bound := a.freightSells(weights, floor)
 	if bound {
-		// Only a bound floor earns its audit flags: FX_FALLBACK/STALE_FX
-		// from the USD lookup are factually wrong on a line whose sell
-		// never used them.
 		for i := range winners {
 			winners[i].flags = append(winners[i].flags, FlagMinMarkupApplied)
-			winners[i].flags = append(winners[i].flags, floorFlags...)
 		}
 	}
-	// The original-currency sells allocate their own cents inside each
-	// currency subgroup, so the displayed lines sum exactly like the BRL
-	// sells do (spec §7 invariant in the customer-visible space too).
-	sellsOrig := originalSells(winners, sells)
 	for i, sell := range sells {
-		a.lines = append(a.lines, toLine(winners[i], sell, sellsOrig[i]))
+		a.lines = append(a.lines, toLine(winners[i], sell))
 	}
 }
 
 // freightAggregateSell is the group-level sell for one freight option
 // before any per-line cent allocation: AIR marks up the summed
 // chargeable bases, FCL applies the §5 floor formula.
-func (a *assembly) freightAggregateSell(netBRL, floor decimal.Decimal) (decimal.Decimal, bool) {
+func (a *assembly) freightAggregateSell(netUSD, floor decimal.Decimal) (decimal.Decimal, bool) {
 	if a.in.Modal == ModalAIR {
-		return airFreightSell(netBRL, a.in.MarkupRate), false
+		return airFreightSell(netUSD, a.in.MarkupRate), false
 	}
-	return fclFreightSell(netBRL, a.in.MarkupRate, floor)
+	return fclFreightSell(netUSD, a.in.MarkupRate, floor)
 }
 
 // freightSells prices the winners' aggregate and splits it across the
@@ -418,23 +401,21 @@ func (a *assembly) freightSells(weights []decimal.Decimal, floor decimal.Decimal
 }
 
 // priceAlternates prices each losing freight row as a whole-option
-// alternative for the audit view (Q5): its SellBRL is the freight
+// alternative for the audit view (Q5): its SellUSD is the freight
 // aggregate the option would sell at if that row replaced the winner
 // of its own charge code inside its own source pool — a tariff row
 // within the tariff pool's per-code winners, an offer charge within
 // the offer's — never a hybrid of offer winners plus tariff rows,
-// which Q12 forbids. CostBRL stays the losing row's own net so the
+// which Q12 forbids. CostUSD stays the losing row's own net so the
 // audit still shows what the row itself costs.
 func (a *assembly) priceAlternates(res freightResult) {
-	floor, floorFlags := a.freightFloorBRL()
+	floor := a.freightFloorUSD()
 	for _, c := range res.alternates {
 		sell, bound := a.freightAggregateSell(sum(alternateWeights(res.poolWinners(c.src), c)), floor)
 		if bound {
-			// Bound alternates carry the floor's FX flags like winners.
 			c.flags = append(c.flags, FlagMinMarkupApplied)
-			c.flags = append(c.flags, floorFlags...)
 		}
-		a.alts = append(a.alts, toLine(c, sell, markedUpSellOriginal(c, sell)))
+		a.alts = append(a.alts, toLine(c, sell))
 	}
 }
 
@@ -450,7 +431,7 @@ func (r freightResult) poolWinners(src SourceType) []candLine {
 	return r.winners
 }
 
-// alternateWeights is the net-BRL weight set behind one losing row's
+// alternateWeights is the net-USD weight set behind one losing row's
 // whole-option sell: the pool winners' nets without the row's own
 // charge code — the row replaces that code's coverage, a no-op when no
 // winner covers it — plus the losing row's own net.
@@ -458,177 +439,27 @@ func alternateWeights(winners []candLine, alt candLine) []decimal.Decimal {
 	weights := make([]decimal.Decimal, 0, len(winners))
 	for _, w := range winners {
 		if w.code != alt.code {
-			weights = append(weights, w.netBRL())
+			weights = append(weights, w.netUSD())
 		}
 	}
-	return append(weights, alt.netBRL())
+	return append(weights, alt.netUSD())
 }
 
-// groupSpec is one pass-through pool: the line category it feeds, the
-// charge category its tariff/offer rows carry, whether the matrix opens
-// it, and whether an empty pool is a gap. The surcharge pool opens only
-// while the customer owes the freight — surcharges are the freight
-// payer's charges — but it is never required.
-type groupSpec struct {
-	cat      Category
-	chcat    ChargeCategory
-	on       bool
-	required bool
-}
-
-// buildPassThroughGroups prices the origin/customs/surcharge groups:
-// resolved tariffs plus usable offer charges plus scoped fixed fees,
-// cheapest per charge_code, every line selling at cost (spec §5).
-func (a *assembly) buildPassThroughGroups(g *groups, resolved []TariffCandidate, v offerVerdict) {
-	for _, s := range []groupSpec{
-		{CategoryOriginCharges, ChargeOriginCharge, g.origin, true},
-		{CategoryCustomsDispatch, ChargeCustoms, g.customs, true},
-		{CategorySurcharge, ChargeSurcharge, g.freight, false},
-	} {
-		if s.on {
-			a.buildGroup(s, resolved, v)
-		}
-	}
-}
-
-// buildExportLocalGroups prices export block D plus the surcharge pool:
-// the destination pool is required while the matrix opens it; the
-// surcharge pool opens with freight exactly like import — never a gap.
-func (a *assembly) buildExportLocalGroups(g *groups, resolved []TariffCandidate, v offerVerdict) {
-	for _, s := range []groupSpec{
-		{CategoryDestinationCharges, ChargeDestinationCharge, g.destination, true},
-		{CategorySurcharge, ChargeSurcharge, g.freight, false},
-	} {
-		if s.on {
-			a.buildGroup(s, resolved, v)
-		}
-	}
-}
-
-// exportOriginCats are the charge categories feeding export block A:
-// ORIGIN_CHARGE, CUSTOMS and TERMINAL — factory pickup, DU-E export
-// dispatch and origin THC/BL/ISPS all land on ORIGIN_CHARGES lines
-// (spec 2026-11-28 §export step 4).
-var exportOriginCats = []ChargeCategory{ChargeOriginCharge, ChargeCustoms, ChargeTerminal}
-
-// buildExportOrigin prices export block A: one ORIGIN_CHARGES pool fed
-// by every origin-side charge category — including the pre-carriage
-// (coleta) rows resolvedTariffs kept for export — plus usable offer
-// charges and org fixed fees. A priced coleta row records the
-// EXPORT_PRE_CARRIAGE_IN_SCOPE assumption.
-func (a *assembly) buildExportOrigin(g *groups, resolved []TariffCandidate, v offerVerdict) {
-	if !g.origin {
-		return
-	}
-	var cands []candLine
-	for _, chcat := range exportOriginCats {
-		cands = append(cands, tariffCandsFor(chcat, CategoryOriginCharges, a.in, resolved, a.fxr)...)
-		if v.usable != nil {
-			cands = append(cands, offerCandsFor(chcat, CategoryOriginCharges, v.usable, a.in, a.fxr)...)
-		}
-	}
-	res := collectGroup(cands)
-	winners := append(res.winners, exportFixedFeeCands(CategoryOriginCharges, a.in.FixedFees, a.fxr)...)
-	if len(winners) == 0 {
-		a.missingGroup(CategoryOriginCharges, v)
-	}
-	preCarriagePriced := false
-	for _, c := range winners {
-		if isPreCarriage(c.code) {
-			preCarriagePriced = true
-		}
-		a.emitPass(c)
-	}
-	if preCarriagePriced {
-		a.assume(AssumptionExportPreCarriage)
-	}
-	for _, c := range res.alternates {
-		a.alts = append(a.alts, toLine(c, passThroughSell(c), passThroughSellOriginal(c)))
-	}
-}
-
-// buildInsurance prices export block C: the declared international
-// insurance premium passes through at cost flagged DECLARED_BASIS. A
-// nil declared amount while the matrix opens C is absent input —
-// MISSING_DECLARED_INSURANCE, never a silent zero. Insurance-scoped org
-// fixed fees add on like any open pool's scoped fees.
-func (a *assembly) buildInsurance(g *groups) {
-	if !g.insurance {
-		return
-	}
-	if a.in.DeclaredInsurance == nil {
-		a.reason(ReasonMissingDeclaredInsurance)
-	} else {
-		c := candLine{
-			cat:   CategoryInsurance,
-			code:  "INSURANCE",
-			desc:  "Declared international insurance",
-			src:   SourceManualOverride,
-			ccy:   a.in.DeclaredInsurance.Currency,
-			net:   a.in.DeclaredInsurance.Amount,
-			flags: []string{FlagDeclaredBasis},
-		}
-		if priceCand(&c, a.fxr) {
-			a.emitPass(c)
-		}
-	}
-	a.emitPassFees(CategoryInsurance)
-}
-
-func (a *assembly) buildGroup(s groupSpec, resolved []TariffCandidate, v offerVerdict) {
-	cands := tariffCandsFor(s.chcat, s.cat, a.in, resolved, a.fxr)
-	if v.usable != nil {
-		cands = append(cands, offerCandsFor(s.chcat, s.cat, v.usable, a.in, a.fxr)...)
-	}
-	fees := fixedFeeCands(s.cat, a.in.FixedFees, a.fxr)
-	if s.cat == CategorySurcharge && a.airAllIn {
-		cands = a.dropBundledSurcharges(cands)
-		fees = a.dropBundledSurcharges(fees)
-	}
-	res := collectGroup(cands)
-	winners := append(res.winners, fees...)
-	if len(winners) == 0 && s.required {
-		a.missingGroup(s.cat, v)
-	}
-	for _, c := range winners {
-		a.emitPass(c)
-	}
-	for _, c := range res.alternates {
-		a.alts = append(a.alts, toLine(c, passThroughSell(c), passThroughSellOriginal(c)))
-	}
-}
-
-// missingGroup records an empty required pool. When a carrier offer was
-// rejected outright and the missing group is one it could have covered
-// (origin charges under EXW/FCA), NO_USABLE_OFFER explains the context.
-func (a *assembly) missingGroup(cat Category, v offerVerdict) {
-	a.reason(reasonMissingTariffGroup(string(cat)))
-	if cat == CategoryOriginCharges && (v.expired || v.incomplete) {
-		a.reason(ReasonNoUsableOffer)
-	}
-}
-
-// finishReasonsAndAssumptions folds FX gaps and rate-path usage into
-// the reason and assumption sets (spec §6, §9).
+// finishReasonsAndAssumptions folds canonical FX gaps and rate usage
+// into the reason and assumption sets (spec 2026-12-01 D2/D6).
 func (a *assembly) finishReasonsAndAssumptions() {
 	for _, ccy := range a.fxr.missingCurrencies() {
 		a.reason(reasonMissingFX(ccy))
 	}
-	if a.fxr.customsMiss {
-		a.reason(ReasonMissingCustomsFX)
-	}
 	if a.fxr.ptaxUsed {
 		a.assume(AssumptionPTAXPrevBusinessDay)
-	}
-	if a.fxr.customsUsed {
-		a.assume(AssumptionCustomsRateUnconfirmed)
 	}
 }
 
 // render sorts every collection, sums the rounded line amounts —
-// per-currency group totals for the customer payload, BRL totals for
-// the internal margin check — and sets the final status (spec §4
-// steps 8-9, RFC-001 §5).
+// canonical USD totals for pricing and the margin gate, transitional
+// BRL totals for dual-write compatibility — and sets the final status
+// (spec 2026-12-01 §v2 top level).
 func (a *assembly) render(out Output) Output {
 	out.Lines = sortLines(a.lines)
 	out.Alternatives = sortLines(a.alts)
@@ -638,6 +469,8 @@ func (a *assembly) render(out Output) Output {
 	out.Assumptions = sortedSet(a.assumps)
 	out.Groups = groupTotals(out.Lines)
 	for _, l := range out.Lines {
+		out.TotalCostUSD = out.TotalCostUSD.Add(l.CostUSD)
+		out.FinalPriceUSD = out.FinalPriceUSD.Add(l.SellUSD)
 		out.TotalCostBRL = out.TotalCostBRL.Add(l.CostBRL)
 		out.FinalPriceBRL = out.FinalPriceBRL.Add(l.SellBRL)
 	}

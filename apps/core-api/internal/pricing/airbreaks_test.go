@@ -235,7 +235,7 @@ func TestAirBreak_ChargeableWeightUsesVolumetric(t *testing.T) {
 		airBreakRow(testUUID4, "AIRLINE", "4.0000", "+100"))
 	out := mustComplete(t, in)
 	l := requireLine(t, out.Lines, CategoryIntlFreight, "AIR_FREIGHT")
-	requireMoneyEq(t, "volumetric net", l.OriginalAmount, d("466.68")) // 116.669 x 4.00
+	requireMoneyEq(t, "volumetric net", l.OriginalAmount, d("466.676")) // exact 116.669 x 4.00 provenance
 	if l.PrivateTariffID == nil || *l.PrivateTariffID != testUUID4 {
 		t.Fatalf("volumetric must land in +100: %+v", l.PrivateTariffID)
 	}

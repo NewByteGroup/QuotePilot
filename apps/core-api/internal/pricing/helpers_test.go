@@ -75,6 +75,13 @@ func tariffRow(id, batch uuid.UUID, carrier string, cat ChargeCategory, code, cc
 	}
 }
 
+// testConversion builds a canonical conversion directly for low-level
+// allocation tests that do not exercise resolver lookup.
+func testConversion(numerator, denominator string) fxConversion {
+	n := d(numerator)
+	return fxConversion{numerator: n, denominator: d(denominator), legacyRate: n}
+}
+
 // fobFCLInput returns a minimal valid FOB FCL import input: freight +
 // terminal + customs are payable, origin is not.
 func fobFCLInput() Input {
@@ -116,7 +123,7 @@ func fobTariffInput(freightNet string) Input {
 		tariffRow(testUUID5, testUUID2, "HAPAG", ChargeSurcharge, "BAF", "USD", "120.0000"),
 		tariffRow(testUUID6, testUUID2, "AGENT", ChargeCustoms, "CUSTOMS_CLEARANCE", "BRL", "450.0000"),
 	}
-	in.Snapshots = []FeeBand{band("BRSSZ", "100000", "200000", 5, "1400.0000")}
+	in.Snapshots = []FeeBand{band("BRSSZ", "0", "100000", 5, "1400.0000")}
 	return in
 }
 

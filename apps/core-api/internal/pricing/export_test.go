@@ -122,8 +122,8 @@ func TestExport_CFRPricesOriginAndFreight(t *testing.T) {
 	requireLine(t, out.Lines, CategoryOriginCharges, "DUE_DISPATCH")
 	requireLine(t, out.Lines, CategoryOriginCharges, "BL_FEE")
 	freight := requireLine(t, out.Lines, CategoryIntlFreight, "OCEAN_FREIGHT")
-	requireMoneyEq(t, "freight cost", freight.CostBRL, d("8812.80"))  // 1600 x 5.508
-	requireMoneyEq(t, "freight sell", freight.SellBRL, d("10134.72")) // x1.15
+	requireMoneyEq(t, "freight cost", freight.CostBRL, d("8649.60")) // 1632 USD x pinned 5.30
+	requireMoneyEq(t, "freight sell", freight.SellBRL, d("9947.04")) // 1876.80 USD x pinned 5.30
 	requireLine(t, out.Lines, CategorySurcharge, "BAF")
 	if findLine(out.Lines, CategoryInsurance, "INSURANCE") != nil {
 		t.Fatal("CFR export has no block C")
