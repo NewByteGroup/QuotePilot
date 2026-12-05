@@ -3022,6 +3022,7 @@ components:
       - enabled
       properties:
         key:
+          description: Automation key; v1 exposes only auto_approve_high_confidence.
           type: string
           pattern: ^[a-z0-9_]+$
         label:
@@ -3034,7 +3035,7 @@ components:
       - targetMarginPercent
       - fxSpreadPercent
       - dispatchFee
-      - marginFloorPercent
+      - minMarkupUsd
       - routeMargins
       - automations
       properties:
@@ -3044,8 +3045,10 @@ components:
           $ref: '#/components/schemas/DecimalPercent'
         dispatchFee:
           $ref: '#/components/schemas/Money'
-        marginFloorPercent:
-          $ref: '#/components/schemas/DecimalPercent'
+        minMarkupUsd:
+          description: Absolute USD floor per FCL container (RFC-001 section 9).
+          allOf:
+          - $ref: '#/components/schemas/Money'
         routeMargins:
           type: array
           items:
@@ -3063,7 +3066,7 @@ components:
         route:
           $ref: '#/components/schemas/Route'
         marginPercent:
-          description: Null applies the global margin floor.
+          description: Null inherits the route default margin; a value overrides it for this lane.
           type: string
           nullable: true
           allOf:
@@ -3171,7 +3174,9 @@ components:
         name:
           type: string
         kind:
-          $ref: '#/components/schemas/ConnectorKind'
+          description: v1 slug convention — a slug containing ptax is fx_reference; otherwise a slug containing fx is fx; every other slug is public_tariff.
+          allOf:
+          - $ref: '#/components/schemas/ConnectorKind'
         healthPercent:
           type: integer
           minimum: 0

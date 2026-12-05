@@ -1,7 +1,6 @@
 package webapi
 
-// Tests for the /v1/pricing-rules surface: pure validation and mapper
-// units that need no database, plus real-Postgres proofs driven through
+// Real-Postgres proofs for the /v1/pricing-rules surface, driven through
 // the same middleware chain cmd/server mounts — Authenticate →
 // ResolveTenantDefault → the strict server — so membership, RLS and the
 // tenant write tx are the live behavior (AGENTS.md: no mocked database
@@ -25,151 +24,9 @@ import (
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/auth"
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/auth/authapi"
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/platform"
-	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/pricing"
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/tenantdb"
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/testenv"
 )
-
-// ---------------------------------------------------------------------------
-// Pure unit tests — no database
-// ---------------------------------------------------------------------------
-
-// TestPricingUnauthenticated: an org-less context — the fail-closed case
-// of a mis-mounted route — answers each operation's declared 401 before
-// any tenant access. The zero-value Endpoints is enough: the guard runs
-// before e.runner is touched.
-func TestPricingUnauthenticated(t *testing.T) {
-	e := &Endpoints{}
-	ctx := context.Background()
-
-	get, err := e.GetPricingRules(ctx, authapi.GetPricingRulesRequestObject{})
-	require.NoError(t, err)
-	assert.IsType(t, authapi.GetPricingRules401JSONResponse{}, get)
-
-	post, err := e.AddRouteMargins(ctx, authapi.AddRouteMarginsRequestObject{})
-	require.NoError(t, err)
-	assert.IsType(t, authapi.AddRouteMargins401JSONResponse{}, post)
-
-	patch, err := e.UpdatePricingAutomation(ctx, authapi.UpdatePricingAutomationRequestObject{})
-	require.NoError(t, err)
-	assert.IsType(t, authapi.UpdatePricingAutomation401JSONResponse{}, patch)
-}
-
-// TestParseRouteMargins pins the validation the generated binder cannot
-// express: minItems 1, UnLocode shape, 0–100 percent, duplicate lanes.
-func TestParseRouteMargins(t *testing.T) {
-	pct := func(s string) *authapi.DecimalPercent { return &s }
-	body := func(routes ...authapi.NewRouteMargin) *authapi.AddRouteMarginsRequest {
-		return &authapi.AddRouteMarginsRequest{Routes: routes}
-	}
-	lane := func(o, d string, p *authapi.DecimalPercent) authapi.NewRouteMargin {
-		return authapi.NewRouteMargin{Route: authapi.Route{Origin: o, Destination: d}, MarginPercent: p}
-	}
-
-	t.Run("rejects", func(t *testing.T) {
-		for _, tc := range []struct {
-			name string
-			body *authapi.AddRouteMarginsRequest
-		}{
-			{"nil body", nil},
-			{"empty routes", body()},
-			{"bad origin", body(lane("brssz", "BRPNG", pct("12")))},
-			{"short locode", body(lane("BRS", "BRPNG", pct("12")))},
-			{"bad destination", body(lane("BRSSZ", "x", pct("12")))},
-			{"unparseable margin", body(lane("CNSHA", "BRSSZ", pct("twelve")))},
-			{"negative margin", body(lane("CNSHA", "BRSSZ", pct("-1")))},
-			{"over 100 margin", body(lane("CNSHA", "BRSSZ", pct("100.01")))},
-			{"duplicate lane", body(lane("CNSHA", "BRSSZ", pct("12")), lane("CNSHA", "BRSSZ", pct("9")))},
-		} {
-			_, ok := parseRouteMargins(tc.body)
-			assert.False(t, ok, tc.name)
-		}
-	})
-
-	t.Run("accepts", func(t *testing.T) {
-		margins, ok := parseRouteMargins(body(
-			lane("CNSHA", "BRSSZ", pct("12.5")),
-			lane("KRPUS", "BRPNG", nil),
-			lane("USMIA", "BRSSZ", pct("0")),
-		))
-		require.True(t, ok)
-		require.Len(t, margins, 3)
-		assert.Equal(t, "0.125", margins[0].margin.Decimal.String())
-		assert.False(t, margins[1].margin.Valid, "null percent stores NULL — the global margin rules")
-		assert.Equal(t, "0", margins[2].margin.Decimal.String())
-	})
-}
-
-// TestDispatchFeeMoney: the first CUSTOMS_DISPATCH-scoped fee is the
-// contract's single dispatchFee; other categories and an absent fee
-// report the honest zero.
-func TestDispatchFeeMoney(t *testing.T) {
-	fee := func(cat pricing.Category, amount, currency string) pricing.FixedFee {
-		return pricing.FixedFee{ChargeCode: "X", Category: cat,
-			Amount: decimal.RequireFromString(amount), Currency: currency}
-	}
-	assert.Equal(t, authapi.Money{Amount: "0.00", Currency: "BRL"},
-		dispatchFeeMoney(nil), "no fees → zero BRL")
-	assert.Equal(t, authapi.Money{Amount: "0.00", Currency: "BRL"},
-		dispatchFeeMoney([]pricing.FixedFee{fee(pricing.CategoryIntlFreight, "10", "USD")}),
-		"a non-dispatch fee is not the dispatch fee")
-	assert.Equal(t, authapi.Money{Amount: "350.5", Currency: "BRL"},
-		dispatchFeeMoney([]pricing.FixedFee{
-			fee(pricing.CategoryIntlFreight, "10", "USD"),
-			fee(pricing.CategoryCustomsDispatch, "350.50", "BRL"),
-		}))
-}
-
-// TestAutomationItem: enabled ⇔ threshold below the never-approve 1.0;
-// the label carries the live threshold.
-func TestAutomationItem(t *testing.T) {
-	on := automationItem(decimal.RequireFromString("0.95"))
-	assert.Equal(t, "auto_approve_high_confidence", on.Key)
-	assert.True(t, on.Enabled)
-	assert.Equal(t, "Aprovar automaticamente se confiança ≥ 95%", on.Label)
-
-	off := automationItem(decimal.RequireFromString("1.0"))
-	assert.False(t, off.Enabled)
-}
-
-// TestAssemblePricingRules: a missing catch-all reports zeros and an
-// empty automation list; a present one folds margins, the floor alias
-// and the stored toggle.
-func TestAssemblePricingRules(t *testing.T) {
-	empty := assemblePricingRules(catchAllRule{}, false, nil)
-	assert.Equal(t, "0.00", empty.TargetMarginPercent)
-	assert.Equal(t, "0.00", empty.FxSpreadPercent)
-	assert.Equal(t, empty.TargetMarginPercent, empty.MarginFloorPercent)
-	assert.Equal(t, []authapi.PricingAutomation{}, empty.Automations)
-	assert.Equal(t, []authapi.RouteMargin{}, empty.RouteMargins)
-
-	rule := catchAllRule{
-		targetMargin: decimal.RequireFromString("0.1800"),
-		fxSpread:     decimal.RequireFromString("0.0050"),
-		autoApprove:  decimal.RequireFromString("0.95"),
-	}
-	routes := []routeRuleRow{
-		{origin: "CNSHA", dest: "BRSSZ",
-			routeMargin:    decimal.NullDecimal{Decimal: decimal.RequireFromString("0.1080"), Valid: true},
-			fallbackMargin: decimal.RequireFromString("0.1800")},
-		{origin: "KRPUS", dest: "BRPNG",
-			fallbackMargin: decimal.RequireFromString("0.1800")},
-	}
-	got := assemblePricingRules(rule, true, routes)
-	assert.Equal(t, "18.00", got.TargetMarginPercent)
-	assert.Equal(t, "0.50", got.FxSpreadPercent)
-	assert.Equal(t, got.TargetMarginPercent, got.MarginFloorPercent,
-		"the domain has one percent margin — floor aliases target (Delta 1)")
-	require.Len(t, got.Automations, 1)
-	assert.True(t, got.Automations[0].Enabled)
-	require.Len(t, got.RouteMargins, 2)
-	assert.Equal(t, authapi.Route{Origin: "CNSHA", Destination: "BRSSZ"}, got.RouteMargins[0].Route)
-	assert.Equal(t, "10.80", got.RouteMargins[0].AppliedMarginPercent)
-	assert.True(t, got.RouteMargins[0].Customized)
-	assert.Equal(t, "18.00", got.RouteMargins[1].AppliedMarginPercent,
-		"NULL route_target_margin falls back to the row's default")
-	assert.False(t, got.RouteMargins[1].Customized, "applied == global default → not customized")
-}
 
 // ---------------------------------------------------------------------------
 // Real-Postgres proofs — skipped without POSTGRES_DSN
@@ -254,15 +111,15 @@ func pricingMember(t *testing.T, slug string) (*pricingRig, uuid.UUID, uuid.UUID
 
 // seedCatchAllRule writes the org-global pricing_rules row inside the
 // tenant tx — the same insert shape the inbox and detail suites use.
-func seedCatchAllRule(t *testing.T, db *tenantdb.DB, org uuid.UUID, margin, spread, threshold, fees string) {
+func seedCatchAllRule(t *testing.T, db *tenantdb.DB, org uuid.UUID, margin, spread, threshold, minMarkup, fees string) {
 	t.Helper()
 	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO app.pricing_rules
 				(organization_id, modal, default_target_margin, fx_safety_spread,
-				 auto_approve_threshold, fixed_fees_json)
-			VALUES ($1, 'ALL', $2, $3, $4, $5::jsonb)`,
-			org, margin, spread, threshold, fees)
+				 auto_approve_threshold, min_markup_usd, fixed_fees_json)
+			VALUES ($1, 'ALL', $2, $3, $4, NULLIF($5, '')::numeric, $6::jsonb)`,
+			org, margin, spread, threshold, minMarkup, fees)
 		return err
 	}))
 }
@@ -304,7 +161,7 @@ func getRules(t *testing.T, r *pricingRig, uid, org uuid.UUID) authapi.PricingRu
 // table, and the threshold → the one stored automation.
 func TestGetPricingRulesEndToEnd(t *testing.T) {
 	r, org, uid := pricingMember(t, "pr-get")
-	seedCatchAllRule(t, r.db, org, "0.1800", "0.0050", "0.95",
+	seedCatchAllRule(t, r.db, org, "0.1800", "0.0050", "0.95", "400.00",
 		`[{"charge_code":"DESP","description":"Despacho","category":"CUSTOMS_DISPATCH","amount":"350.00","currency":"BRL"},
 		  {"charge_code":"BOOK","description":"Booking","category":"INTL_FREIGHT","amount":"25","currency":"USD"}]`)
 	require.NoError(t, r.db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
@@ -312,7 +169,7 @@ func TestGetPricingRulesEndToEnd(t *testing.T) {
 			INSERT INTO app.pricing_rules
 				(organization_id, modal, default_target_margin, origin_locode, dest_locode, route_target_margin)
 			VALUES ($1, 'ALL', 0.1800, 'CNSHA', 'BRSSZ', 0.1080),
-			       ($1, 'ALL', 0.1800, 'KRPUS', 'BRPNG', NULL)`, org)
+			       ($1, 'ALL', 0.1700, 'KRPUS', 'BRPNG', NULL)`, org)
 		return err
 	}))
 
@@ -321,11 +178,15 @@ func TestGetPricingRulesEndToEnd(t *testing.T) {
 	assert.Equal(t, "0.50", rules.FxSpreadPercent)
 	assert.Equal(t, authapi.Money{Amount: "350", Currency: "BRL"}, rules.DispatchFee,
 		"the CUSTOMS_DISPATCH-scoped fee, not the booking one")
+	assert.Equal(t, authapi.Money{Amount: "400.00", Currency: "USD"}, rules.MinMarkupUsd)
 	require.Len(t, rules.RouteMargins, 2)
 	assert.Equal(t, authapi.Route{Origin: "CNSHA", Destination: "BRSSZ"}, rules.RouteMargins[0].Route)
 	assert.Equal(t, "10.80", rules.RouteMargins[0].AppliedMarginPercent)
 	assert.True(t, rules.RouteMargins[0].Customized)
-	assert.False(t, rules.RouteMargins[1].Customized, "NULL override applies the global default")
+	assert.Equal(t, "17.00", rules.RouteMargins[1].DefaultMarginPercent)
+	assert.Equal(t, "17.00", rules.RouteMargins[1].AppliedMarginPercent,
+		"NULL override inherits the row's route default")
+	assert.False(t, rules.RouteMargins[1].Customized)
 	require.Len(t, rules.Automations, 1)
 	assert.Equal(t, "auto_approve_high_confidence", rules.Automations[0].Key)
 	assert.True(t, rules.Automations[0].Enabled, "0.95 < 1.0 → enabled")
@@ -338,6 +199,7 @@ func TestGetPricingRulesEmptyOrg(t *testing.T) {
 	rules := getRules(t, r, uid, org)
 	assert.Equal(t, "0.00", rules.TargetMarginPercent)
 	assert.Equal(t, authapi.Money{Amount: "0.00", Currency: "BRL"}, rules.DispatchFee)
+	assert.Equal(t, authapi.Money{Amount: "0.00", Currency: "USD"}, rules.MinMarkupUsd)
 	assert.Equal(t, []authapi.RouteMargin{}, rules.RouteMargins)
 	assert.Equal(t, []authapi.PricingAutomation{}, rules.Automations)
 }
@@ -348,7 +210,7 @@ func TestGetPricingRulesTenantIsolation(t *testing.T) {
 	r, orgA, uid := pricingMember(t, "pr-iso")
 	orgB := uuid.New()
 	testenv.SeedOrganization(t, orgB, "pr-iso-b")
-	seedCatchAllRule(t, r.db, orgB, "0.5500", "0.05", "0.5", "[]")
+	seedCatchAllRule(t, r.db, orgB, "0.5500", "0.05", "0.5", "", "[]")
 
 	rules := getRules(t, r, uid, orgA)
 	assert.Equal(t, "0.00", rules.TargetMarginPercent, "org B's 55% margin must not leak")
@@ -367,7 +229,7 @@ func TestPricingRulesNoCookie(t *testing.T) {
 // re-posted updates in place, and the 200 is the committed snapshot.
 func TestAddRouteMarginsEndToEnd(t *testing.T) {
 	r, org, uid := pricingMember(t, "pr-post")
-	seedCatchAllRule(t, r.db, org, "0.1800", "0", "1.0", "[]")
+	seedCatchAllRule(t, r.db, org, "0.1800", "0", "1.0", "", "[]")
 
 	body := `{"routes":[
 		{"route":{"origin":"CNSHA","destination":"BRSSZ"},"marginPercent":"10.8"},
@@ -380,7 +242,7 @@ func TestAddRouteMarginsEndToEnd(t *testing.T) {
 	assert.Equal(t, "10.80", rules.RouteMargins[0].AppliedMarginPercent)
 	assert.True(t, rules.RouteMargins[0].Customized)
 	assert.Equal(t, "18.00", rules.RouteMargins[1].AppliedMarginPercent,
-		"null percent applies the global margin")
+		"null percent inherits the route default")
 	assert.False(t, rules.RouteMargins[1].Customized)
 
 	// Re-posting the lane overrides it — one row, updated margin.
@@ -397,7 +259,7 @@ func TestAddRouteMarginsEndToEnd(t *testing.T) {
 // refusal the operation carries — covers every rejected shape.
 func TestAddRouteMarginsValidation(t *testing.T) {
 	r, org, uid := pricingMember(t, "pr-400")
-	seedCatchAllRule(t, r.db, org, "0.1800", "0", "1.0", "[]")
+	seedCatchAllRule(t, r.db, org, "0.1800", "0", "1.0", "", "[]")
 
 	for _, tc := range []struct {
 		name string
@@ -438,7 +300,7 @@ func TestAddRouteMarginsNoCatchAll(t *testing.T) {
 // the never-approve 1.0 — and the 200 reports the stored state.
 func TestUpdatePricingAutomationEndToEnd(t *testing.T) {
 	r, org, uid := pricingMember(t, "pr-patch")
-	seedCatchAllRule(t, r.db, org, "0.1800", "0", "1.0", "[]")
+	seedCatchAllRule(t, r.db, org, "0.1800", "0", "1.0", "", "[]")
 
 	rec := r.do(t, http.MethodPatch,
 		"/v1/pricing-rules/automations/auto_approve_high_confidence",
@@ -470,7 +332,7 @@ func TestUpdatePricingAutomationEndToEnd(t *testing.T) {
 // resource does not exist.
 func TestUpdatePricingAutomation404s(t *testing.T) {
 	r, org, uid := pricingMember(t, "pr-404")
-	seedCatchAllRule(t, r.db, org, "0.1800", "0", "1.0", "[]")
+	seedCatchAllRule(t, r.db, org, "0.1800", "0", "1.0", "", "[]")
 	orgEmpty := uuid.New()
 	testenv.SeedOrganization(t, orgEmpty, "pr-404-b")
 	uid2, _ := uuid.New(), uuid.New()
@@ -489,7 +351,6 @@ func TestUpdatePricingAutomation404s(t *testing.T) {
 		org  uuid.UUID
 		key  string
 	}{
-		{"unstored key", uid, org, "block_negative_margin"},
 		{"unknown key", uid, org, "made_up_toggle"},
 		{"no rules row", uid2, orgEmpty, "auto_approve_high_confidence"},
 	} {

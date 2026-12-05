@@ -163,7 +163,7 @@ export function buildPricingRules(): Schemas['PricingRules'] {
     targetMarginPercent: DEFAULT_MARGIN,
     fxSpreadPercent: '0.50',
     dispatchFee: { amount: '350.00', currency: 'BRL' },
-    marginFloorPercent: '8.0',
+    minMarkupUsd: { amount: '400.00', currency: 'USD' },
     routeMargins: [
       routeMargin('CNSHA', 'BRSSZ', '12.0'),
       routeMargin('KRPUS', 'BRPNG', '10.8'),
@@ -177,22 +177,6 @@ export function buildPricingRules(): Schemas['PricingRules'] {
         label: 'Aprovar automaticamente se confiança ≥ 95%',
         enabled: true,
       },
-      {
-        key: 'recalculate_on_fx_change',
-        label: 'Recalcular se o câmbio variar > 2%',
-        enabled: true,
-      },
-      {
-        key: 'block_negative_margin',
-        label: 'Bloquear proposta com margem negativa',
-        enabled: true,
-      },
-      { key: 'alert_sla_under_30_min', label: 'Alertar se o SLA restante < 30 min', enabled: true },
-      {
-        key: 'apply_global_floor',
-        label: 'Aplicar o piso global a todos os clientes',
-        enabled: true,
-      },
     ],
   }
 }
@@ -201,12 +185,15 @@ export function addRouteMargins(
   rules: Schemas['PricingRules'],
   routes: Schemas['NewRouteMargin'][],
 ): Schemas['PricingRules'] {
-  const added = routes.map(({ route, marginPercent }) => ({
-    route,
-    defaultMarginPercent: rules.targetMarginPercent,
-    appliedMarginPercent: marginPercent ?? rules.marginFloorPercent,
-    customized: true,
-  }))
+  const added = routes.map(({ route, marginPercent }) => {
+    const appliedMarginPercent = marginPercent ?? rules.targetMarginPercent
+    return {
+      route,
+      defaultMarginPercent: rules.targetMarginPercent,
+      appliedMarginPercent,
+      customized: appliedMarginPercent !== rules.targetMarginPercent,
+    }
+  })
   const isAdded = (route: Schemas['Route']) =>
     added.some(
       (item) => item.route.origin === route.origin && item.route.destination === route.destination,

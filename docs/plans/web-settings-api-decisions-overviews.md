@@ -8,6 +8,15 @@ same tables `/ops/connectors` and `/ops/healing` read — inside
 `InTenantReadTx`, scoped per organization through
 `organization_connector_preferences`.
 
+## Owner decisions ratified 2025-12-01
+
+- `Connector.kind`: the slug convention is the v1 truth — no registry
+  kind column is added for v1.
+- Honest zeros/absence for repair evidence is accepted: the API does not
+  invent reprocessed-quote counts or repair schedules. `reprocessed` and
+  `scheduled` remain unemitted, and `scheduledAt` remains null, until real
+  storage exists.
+
 ## Scope decision (the big one)
 
 - **Org-enabled filtering.** Every list and counter joins
@@ -26,7 +35,7 @@ same tables `/ops/connectors` and `/ops/healing` read — inside
 |---|---|---|---|
 | `id` | fake uuid | `connectors.id` | 1:1 |
 | `name` | 'TCP Paranaguá' | `display_name` | 1:1 |
-| `kind` | `public_tariff` | slug convention: contains `ptax` → `fx_reference`, contains `fx` → `fx`, else `public_tariff` | **No kind column exists.** The registry needs a category column (or a ratified slug convention). Current rule matches RFC-003's proposed slugs (`bcb_ptax`, `carrier_fx_daily`, terminal tables). |
+| `kind` | `public_tariff` | slug convention: contains `ptax` → `fx_reference`, contains `fx` → `fx`, else `public_tariff` | **RESOLVED 2025-12-01:** the slug convention is ratified as the v1 truth; no registry kind column is added for v1. The rule matches RFC-003's proposed slugs (`bcb_ptax`, `carrier_fx_daily`, terminal tables). |
 | `healthPercent` | 93–100 | `round(confidence_score * 100)`; NULL score → 100 if `HEALTHY`, else 0 | The status floor for scoreless connectors is a display convention — confirm. |
 | `latencyMs` | 400–2200 | **0** | Nothing measures or stores scrape latency. Needs a `latency_ms` column (or drop the field from the card). |
 | `collectedAt` | today 9:xx | `last_scraped_at`, falling back to `created_at` | Contract requires non-null; a never-scraped connector shows its registration time. Prefer making the field nullable, or require a first scrape before display? |
@@ -56,7 +65,7 @@ Newest `OPEN`/`PR_READY` session on enabled connectors; `null` when none.
 | `session_opened` | 'Sessão Devin #221 aberta' | at `created_at`; `sessionUrl` = `devin_session_url`; tag `sessão #N` | N is a **derived** global creation ordinal (`row_number` over `created_at`) — `healing_sessions` stores no number. Persist a `session_number` column? |
 | `tests_passed` | at 9:47 | emitted when `pytest_passed = true`; stamped `resolved_at` when terminal, else `created_at` | **Schema gap: no per-transition timestamps.** Mid-flight events pin the nearest bound; real ones need e.g. `pr_ready_at`. pytest counts ("12/12") are not stored. |
 | `pull_request_merged` | 'PR #84 merged após revisão humana' | emitted only on `status = 'MERGED'`, at `resolved_at` (the honest stamp); tag `PR #N` parsed off `github_pr_url`'s `/pull/<n>` tail, else `PR` | `resolved_at` is accurate here. Message copy is provisional — Marcelo. |
-| `reprocessed` | 'Conector restaurado · 3 cotações reprocessadas' | **never emitted** | The waiter registry (ADR-005 §6) is unimplemented — no table or counter records reprocessed quotes. Emitting it would fabricate. Needs the waiter table + a reprocess count on the session. |
+| `reprocessed` | 'Conector restaurado · 3 cotações reprocessadas' | **never emitted** | **RESOLVED 2025-12-01:** honest absence is accepted for v1. The waiter registry (ADR-005 §6) is unimplemented, so no table or counter records reprocessed quotes; emitting the event would fabricate. A future waiter table + reprocess count can reopen the event. |
 
 Message/tag copy mirrors the mock's pt-BR vocabulary as a placeholder —
 Marcelo owns the final strings.
@@ -67,8 +76,8 @@ Marcelo owns the final strings.
 |---|---|---|
 | `in_progress` | connector has an open session **or** `status = 'HEALING'` | |
 | `waiting_slot` | `status = 'DEGRADED'` with no open session | "waiting for the healing loop" |
-| `scheduled` | **never emitted** | No repair scheduling exists anywhere — needs a schedule column/table. |
-| `scheduledAt` | always `null` | Same gap. |
+| `scheduled` | **never emitted** | **RESOLVED 2025-12-01:** honest absence is accepted for v1 — no repair scheduling exists anywhere. |
+| `scheduledAt` | always `null` | **RESOLVED 2025-12-01:** null is the honest v1 value until a schedule column/table exists. |
 
 ## Session history (`RepairSession`)
 
@@ -111,13 +120,9 @@ shared with `webapi` — the two surfaces evolve on different contracts).
 
 ## Out-of-scope needs flagged
 
-- `cmd/server/main.go`: the mounts for both paths already exist on
-  `feat/web-settings-base` (commit `2168997`, `Authenticate +
-  ResolveTenantDefault` — the inbox chain). This branch predates that
-  commit; no mount work needed here, but the endpoints 404 until the
-  base commit reaches this line.
 - `packages/contracts`: `Connector.latencyMs`, `Connector.collectedAt`
-  (nullability), `Connector.kind`'s missing registry column,
-  `RepairQueueItem.scheduled`, `RepairSession.sessionNumber`,
-  `reprocessed`/`tests_passed` evidence columns, and a connector-run
-  log (`collectionFailures24h`) all want schema/contract follow-ups.
+  (nullability), `RepairSession.sessionNumber`, `tests_passed` evidence
+  columns, and a connector-run log (`collectionFailures24h`) still want
+  schema/contract follow-ups. The ratified `Connector.kind` slug
+  convention and the accepted v1 absence of `reprocessed`/`scheduled`
+  evidence are not open contract gaps.

@@ -721,9 +721,11 @@ type Connector struct {
 	Detail        *string            `json:"detail"`
 	HealthPercent int                `json:"healthPercent"`
 	ID            openapi_types.UUID `json:"id"`
-	Kind          ConnectorKind      `json:"kind"`
-	LatencyMs     int                `json:"latencyMs"`
-	Name          string             `json:"name"`
+
+	// Kind v1 slug convention — a slug containing ptax is fx_reference; otherwise a slug containing fx is fx; every other slug is public_tariff.
+	Kind      ConnectorKind `json:"kind"`
+	LatencyMs int           `json:"latencyMs"`
+	Name      string        `json:"name"`
 
 	// Repairing True while a repair session is open for this connector.
 	Repairing bool `json:"repairing"`
@@ -1106,7 +1108,7 @@ type NetRateTableStatus string
 
 // NewRouteMargin defines model for NewRouteMargin.
 type NewRouteMargin struct {
-	// MarginPercent Null applies the global margin floor.
+	// MarginPercent Null inherits the route default margin; a value overrides it for this lane.
 	MarginPercent *DecimalPercent `json:"marginPercent"`
 	Route         Route           `json:"route"`
 }
@@ -1366,9 +1368,11 @@ type PriceSourceKind string
 
 // PricingAutomation defines model for PricingAutomation.
 type PricingAutomation struct {
-	Enabled bool   `json:"enabled"`
-	Key     string `json:"key"`
-	Label   string `json:"label"`
+	Enabled bool `json:"enabled"`
+
+	// Key Automation key; v1 exposes only auto_approve_high_confidence.
+	Key   string `json:"key"`
+	Label string `json:"label"`
 }
 
 // PricingRules defines model for PricingRules.
@@ -1379,9 +1383,9 @@ type PricingRules struct {
 	// FxSpreadPercent Percentage as a decimal string (no floats), e.g. "12.0".
 	FxSpreadPercent DecimalPercent `json:"fxSpreadPercent"`
 
-	// MarginFloorPercent Percentage as a decimal string (no floats), e.g. "12.0".
-	MarginFloorPercent DecimalPercent `json:"marginFloorPercent"`
-	RouteMargins       []RouteMargin  `json:"routeMargins"`
+	// MinMarkupUsd Absolute USD floor per FCL container (RFC-001 section 9).
+	MinMarkupUsd Money         `json:"minMarkupUsd"`
+	RouteMargins []RouteMargin `json:"routeMargins"`
 
 	// TargetMarginPercent Percentage as a decimal string (no floats), e.g. "12.0".
 	TargetMarginPercent DecimalPercent `json:"targetMarginPercent"`

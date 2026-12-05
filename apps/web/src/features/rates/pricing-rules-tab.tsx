@@ -58,8 +58,8 @@ export function PricingRulesTab() {
           />
           <Parameter label="Taxa fixa de despacho" value={formatMoney(data.dispatchFee)} />
           <Parameter
-            label="Piso de margem por rota"
-            value={formatPercent(data.marginFloorPercent)}
+            label="Markup mínimo por contêiner (USD)"
+            value={formatMoney(data.minMarkupUsd)}
           />
         </dl>
       </Panel>
@@ -73,7 +73,7 @@ export function PricingRulesTab() {
         }
       >
         <p className="text-muted-foreground px-4 pt-3 text-xs">
-          {`Personalizações sobre o piso global de ${formatPercent(data.marginFloorPercent)}`}
+          Personalizações sobre a margem padrão de cada rota
         </p>
         <Table>
           <TableHeader>
@@ -138,7 +138,7 @@ export function PricingRulesTab() {
       <AddRouteDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
-        floorPercent={data.marginFloorPercent}
+        defaultMarginPercent={data.targetMarginPercent}
       />
     </div>
   )

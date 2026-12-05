@@ -50,10 +50,10 @@ const selectClassName =
 type AddRouteDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
-  floorPercent: string
+  defaultMarginPercent: string
 }
 
-export function AddRouteDialog({ open, onOpenChange, floorPercent }: AddRouteDialogProps) {
+export function AddRouteDialog({ open, onOpenChange, defaultMarginPercent }: AddRouteDialogProps) {
   const [rows, setRows] = useState<RouteRow[]>([emptyRow()])
   const addRoutes = useAddRouteMargins()
 
@@ -103,7 +103,7 @@ export function AddRouteDialog({ open, onOpenChange, floorPercent }: AddRouteDia
           <DialogHeader>
             <DialogTitle>Adicionar rota</DialogTitle>
             <DialogDescription>
-              {`Defina origem, destino e margem. Margem vazia usa o piso global de ${formatPercent(floorPercent)}.`}
+              {`Defina origem, destino e margem. Margem vazia herda a margem padrão da rota (${formatPercent(defaultMarginPercent)}).`}
             </DialogDescription>
           </DialogHeader>
 
@@ -138,7 +138,7 @@ export function AddRouteDialog({ open, onOpenChange, floorPercent }: AddRouteDia
                 <Input
                   aria-label={`Margem da rota ${index + 1}`}
                   inputMode="decimal"
-                  placeholder={formatPercent(floorPercent)}
+                  placeholder={formatPercent(defaultMarginPercent)}
                   value={row.margin}
                   onChange={(event) => updateRow(index, { margin: event.target.value })}
                   className="text-right"

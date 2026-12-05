@@ -1,7 +1,7 @@
 import type { CoreSchemas } from '@/api/client'
 import { Card, CardContent } from '@/components/ui/card'
 
-import { minutesUntil } from './format'
+import { formatMeanMinutes, minutesUntil } from './format'
 
 function SummaryCard({
   label,
@@ -51,7 +51,7 @@ export function SummaryCards({
       />
       <SummaryCard
         label="Tempo médio de resposta"
-        value={`${summary.avgResponseMinutes} min`}
+        value={formatMeanMinutes(summary.avgResponseMinutes)}
         hint={`meta < ${summary.responseTargetMinutes} min`}
       />
       <SummaryCard

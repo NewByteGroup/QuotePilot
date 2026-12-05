@@ -3,11 +3,10 @@ package webapi
 // /v1/pricing-rules — the org's pricing policy surface: the general
 // parameters off the catch-all app.pricing_rules row (modal='ALL', NULL
 // locodes), the per-route margin overrides off the 'ALL' route rows, and
-// the one automation toggle the schema stores. Where the web contract
-// and the domain disagree — the margin floor, the automation vocabulary,
-// the single dispatch fee — the handler serves the domain-honest value;
-// every delta is written down for Pedro+Marcelo in
-// docs/plans/web-settings-api-decisions-pricing.md.
+// the one automation toggle the schema stores. The v1 contract follows
+// the domain truth Pedro+Marcelo ratified on 2025-12-01: min_markup_usd
+// is the absolute USD floor per FCL container, and a null route margin
+// inherits the route default (docs/plans/web-settings-api-decisions-pricing.md).
 
 import (
 	"context"
@@ -58,12 +57,13 @@ var (
 var errMissingPricingRule = errors.New("webapi: pricing: no catch-all pricing_rules row")
 
 // catchAllRule is the org-global pricing_rules slice the settings page
-// reads: the percent margins, the FX spread, the auto-approve threshold
-// and the org fixed-fee list.
+// reads: the percent margins, the FX spread, the auto-approve threshold,
+// the FCL minimum markup and the org fixed-fee list.
 type catchAllRule struct {
 	targetMargin decimal.Decimal
 	fxSpread     decimal.Decimal
 	autoApprove  decimal.Decimal
+	minMarkup    decimal.NullDecimal
 	fixedFees    []pricing.FixedFee
 }
 
@@ -78,9 +78,9 @@ type routeRuleRow struct {
 	fallbackMargin decimal.Decimal
 }
 
-// routeMarginWrite is one validated POST row: margin NULL means "apply
-// the global margin" — stored as NULL route_target_margin so the row's
-// default rules.
+// routeMarginWrite is one validated POST row: margin NULL means
+// "inherit the route default" — stored as NULL route_target_margin so
+// the row's default rules.
 type routeMarginWrite struct {
 	origin string
 	dest   string
@@ -230,10 +230,10 @@ func loadCatchAll(ctx context.Context, tx pgx.Tx) (catchAllRule, bool, error) {
 	var fees []byte
 	err := tx.QueryRow(ctx, `
 		SELECT default_target_margin, fx_safety_spread,
-		       auto_approve_threshold, fixed_fees_json::text
+		       auto_approve_threshold, min_markup_usd, fixed_fees_json::text
 		FROM app.pricing_rules
 		WHERE modal = 'ALL' AND origin_locode IS NULL AND dest_locode IS NULL`).
-		Scan(&r.targetMargin, &r.fxSpread, &threshold, &fees)
+		Scan(&r.targetMargin, &r.fxSpread, &threshold, &r.minMarkup, &fees)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return catchAllRule{}, false, nil
 	}
@@ -307,13 +307,10 @@ func assemblePricingRules(rule catchAllRule, hasRule bool, routes []routeRuleRow
 		TargetMarginPercent: percentStr(rule.targetMargin),
 		FxSpreadPercent:     percentStr(rule.fxSpread),
 		DispatchFee:         dispatchFeeMoney(rule.fixedFees),
-		RouteMargins:        routeMarginItems(routes, rule.targetMargin),
+		MinMarkupUsd:        minMarkupMoney(rule.minMarkup),
+		RouteMargins:        routeMarginItems(routes),
 		Automations:         []authapi.PricingAutomation{},
 	}
-	// marginFloorPercent serves the same column: the domain keeps one
-	// percent margin — the real floor is min_markup_usd, an absolute USD
-	// value no percent field can carry (decisions doc Delta 1).
-	out.MarginFloorPercent = out.TargetMarginPercent
 	if hasRule {
 		out.Automations = append(out.Automations, automationItem(rule.autoApprove))
 	}
@@ -321,11 +318,11 @@ func assemblePricingRules(rule catchAllRule, hasRule bool, routes []routeRuleRow
 }
 
 // routeMarginItems renders the route rows. defaultMarginPercent is the
-// catch-all's margin — what an uncustomized route gets;
+// row's own fallback — what an uncustomized route gets;
 // appliedMarginPercent is the engine's own pick (route_target_margin
-// when set, else the row's fallback); customized mirrors the mock's
-// rule — applied differs from the global default.
-func routeMarginItems(routes []routeRuleRow, globalDefault decimal.Decimal) []authapi.RouteMargin {
+// when set, else that fallback); customized means the applied margin
+// departs from the route default.
+func routeMarginItems(routes []routeRuleRow) []authapi.RouteMargin {
 	out := make([]authapi.RouteMargin, 0, len(routes))
 	for _, r := range routes {
 		applied := r.fallbackMargin
@@ -334,12 +331,22 @@ func routeMarginItems(routes []routeRuleRow, globalDefault decimal.Decimal) []au
 		}
 		out = append(out, authapi.RouteMargin{
 			Route:                authapi.Route{Origin: r.origin, Destination: r.dest},
-			DefaultMarginPercent: percentStr(globalDefault),
+			DefaultMarginPercent: percentStr(r.fallbackMargin),
 			AppliedMarginPercent: percentStr(applied),
-			Customized:           applied.Cmp(globalDefault) != 0,
+			Customized:           applied.Cmp(r.fallbackMargin) != 0,
 		})
 	}
 	return out
+}
+
+// minMarkupMoney renders the nullable FCL floor as USD Money at the
+// currency's cent scale. NULL is the engine's zero floor (RFC-001 §9),
+// so both absence and an unconfigured row report an honest 0.00.
+func minMarkupMoney(minMarkup decimal.NullDecimal) authapi.Money {
+	if !minMarkup.Valid {
+		return usdMoney(decimal.Zero)
+	}
+	return usdMoney(minMarkup.Decimal)
 }
 
 // dispatchFeeMoney reads the "taxa fixa de despacho" off fixed_fees_json:
@@ -404,9 +411,9 @@ func parseRouteMargins(body *authapi.AddRouteMarginsRequest) ([]routeMarginWrite
 }
 
 // parseMarginPercent converts the contract's percent string into the
-// stored fraction (÷100). nil is "apply the global margin" and maps to
-// NULL; anything outside [0,100] or unparseable is rejected — the column
-// CHECK admits [0,1] and nothing wider.
+// stored fraction (÷100). nil is "inherit the route default" and maps
+// to NULL; anything outside [0,100] or unparseable is rejected — the
+// column CHECK admits [0,1] and nothing wider.
 func parseMarginPercent(p *authapi.DecimalPercent) (decimal.NullDecimal, bool) {
 	if p == nil {
 		return decimal.NullDecimal{}, true
