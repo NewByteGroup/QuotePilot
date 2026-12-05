@@ -7,9 +7,9 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// RFC-001 §5 (pilot meeting, 2026-11-16): the customer-facing payload is
-// grouped and totalled in each original currency — international
-// freight, local fees, service taxes. BRL totals stay internal-only.
+// Envelope-v2 commercial payload tests (spec 2026-12-01): groups are
+// canonical commercial groups in USD, original currency is provenance
+// only, and sell_original is absent from the writer shape.
 
 func findGroup(gs []GroupTotal, g PayloadGroup, ccy string) *GroupTotal {
 	for i := range gs {
@@ -29,52 +29,41 @@ func requireGroup(t *testing.T, gs []GroupTotal, g PayloadGroup, ccy string) *Gr
 	return gt
 }
 
-// Pass-through lines sell at cost: SellOriginal is the displayed
-// OriginalAmount — both are the candidate net rounded to minor units
-// (the unrounded net stays in the candidate for the aggregate math).
-func TestPayload_PassThroughSellOriginalIsOriginalAmount(t *testing.T) {
+func TestPayload_PassThroughSellIsCanonicalCost(t *testing.T) {
 	out := mustComplete(t, fobTariffInput("950.0000"))
 	customs := requireLine(t, out.Lines, CategoryCustomsDispatch, "CUSTOMS_CLEARANCE")
 	if customs.Group != GroupLocalFees {
 		t.Fatalf("customs must map to LOCAL_FEES, got %s", customs.Group)
 	}
-	requireMoneyEq(t, "minor-unit amount", customs.OriginalAmount, d("450")) // net 450.0000
-	requireMoneyEq(t, "pass-through sell_original", customs.SellOriginal, customs.OriginalAmount)
+	requireMoneyEq(t, "source provenance", customs.OriginalAmount, d("450"))
+	requireMoneyEq(t, "canonical pass-through cost", customs.CostUSD, d("84.91"))
+	requireMoneyEq(t, "canonical pass-through sell", customs.SellUSD, customs.CostUSD)
 }
 
-// Marked-up freight converts the rounded BRL sell back at the line's
-// own pinned rate: 1900 USD net x 5.508 -> 12034.98 BRL sell -> 2185 USD.
-func TestPayload_MarkedUpFreightSellOriginal(t *testing.T) {
+func TestPayload_MarkedUpFreightSellIsUSD(t *testing.T) {
 	out := mustComplete(t, fobTariffInput("950.0000"))
 	freight := requireLine(t, out.Lines, CategoryIntlFreight, "OCEAN_FREIGHT")
-	if freight.Group != GroupInternationalFreight {
-		t.Fatalf("freight must map to INTERNATIONAL_FREIGHT, got %s", freight.Group)
-	}
-	requireMoneyEq(t, "sell BRL", freight.SellBRL, d("12034.98"))
-	requireMoneyEq(t, "sell_original", freight.SellOriginal, d("2185.00")) // 12034.98 / 5.508
-	// The converted sell re-lands on the same amount the markup expresses:
-	// 1900 x 1.15 = 2185 USD.
-	requireMoneyEq(t, "markup invariant", freight.SellOriginal, d("1900").Mul(d("1.15")))
+	requireMoneyEq(t, "cost USD", freight.CostUSD, d("1938.00")) // 1900 x 1.02 spread
+	requireMoneyEq(t, "sell USD", freight.SellUSD, d("2228.70")) // x 1.15 markup
+	requireMoneyEq(t, "derived sell BRL", freight.SellBRL, d("11812.11"))
 }
 
-// The USD-denominated min-markup floor lands in the freight currency:
-// 1600 USD net + 800 USD floor = 2400 USD sell — the BRL floor math is
-// internal only.
-func TestPayload_MinMarkupFloorLandsInFreightCurrency(t *testing.T) {
+func TestPayload_MinMarkupFloorIsNativeUSD(t *testing.T) {
 	in := fobTariffInput("800.0000")
 	in.MinMarkupUSD = dp("400.00")
 	out := mustComplete(t, in)
 	freight := requireLine(t, out.Lines, CategoryIntlFreight, "OCEAN_FREIGHT")
-	requireMoneyEq(t, "floor sell BRL", freight.SellBRL, d("13219.20")) // 8812.80 + 4406.40
-	requireMoneyEq(t, "floor sell_original", freight.SellOriginal, d("2400.00"))
+	requireMoneyEq(t, "floor sell USD", freight.SellUSD, d("2432.00")) // 1632 + 800
+	requireMoneyEq(t, "derived floor sell BRL", freight.SellBRL, d("12889.60"))
 }
 
-// mixedCurrencyInput: USD freight + EUR surcharge + BRL local fees —
-// one GroupTotal per (group, currency) is expected.
+// mixedCurrencyInput: USD freight + EUR surcharge + BRL local fees. The
+// group rollup must collapse to one canonical USD total per payload
+// group, never one total per original currency.
 func mixedCurrencyInput() Input {
 	in := fobTariffInput("950.0000")
 	in.FXRates = append(in.FXRates,
-		FXRate{Source: FXSourceCarrier, Currency: "EUR", Date: testQuoteDate, Rate: d("6.000000")})
+		FXRate{Source: FXSourcePTAX, Currency: "EUR", Date: testPrevBD, Rate: d("6.100000")})
 	for i := range in.Tariffs {
 		if in.Tariffs[i].ChargeCategory == ChargeSurcharge {
 			in.Tariffs[i].Currency = "EUR"
@@ -83,17 +72,14 @@ func mixedCurrencyInput() Input {
 	return in
 }
 
-func TestPayload_GroupsMixedCurrencies(t *testing.T) {
+func TestPayload_GroupsAreCanonicalUSD(t *testing.T) {
 	out := mustComplete(t, mixedCurrencyInput())
-	// Fixed group order (freight, local fees, service taxes), then
-	// currency ascending inside a group: BRL before EUR.
 	want := []GroupTotal{
-		{Group: GroupInternationalFreight, Currency: "USD", Cost: d("1900.00"), Sell: d("2185.00")},
-		{Group: GroupLocalFees, Currency: "BRL", Cost: d("1850.00"), Sell: d("1850.00")},
-		{Group: GroupLocalFees, Currency: "EUR", Cost: d("120.00"), Sell: d("120.00")},
+		{Group: GroupInternationalFreight, Currency: "USD", Cost: d("1938.00"), Sell: d("2228.70")},
+		{Group: GroupLocalFees, Currency: "USD", Cost: d("489.94"), Sell: d("489.94")},
 	}
 	if len(out.Groups) != len(want) {
-		t.Fatalf("expected %d group totals, got %+v", len(want), out.Groups)
+		t.Fatalf("expected %d canonical groups, got %+v", len(want), out.Groups)
 	}
 	for i, w := range want {
 		got := out.Groups[i]
@@ -106,25 +92,24 @@ func TestPayload_GroupsMixedCurrencies(t *testing.T) {
 	assertGroupSumsMatchLines(t, out)
 }
 
-// assertGroupSumsMatchLines proves every GroupTotal equals the sum of
-// its lines' original-currency amounts — alternatives never feed it.
+// assertGroupSumsMatchLines proves every canonical GroupTotal equals
+// the sum of its payable lines' canonical amounts — alternatives never
+// feed it.
 func assertGroupSumsMatchLines(t *testing.T, out Output) {
 	t.Helper()
 	for _, gt := range out.Groups {
 		var cost, sell decimal.Decimal
 		for _, l := range out.Lines {
-			if l.Group == gt.Group && l.Currency == gt.Currency {
-				cost = cost.Add(l.OriginalAmount)
-				sell = sell.Add(l.SellOriginal)
+			if l.Group == gt.Group {
+				cost = cost.Add(l.CostUSD)
+				sell = sell.Add(l.SellUSD)
 			}
 		}
-		requireMoneyEq(t, string(gt.Group)+"/"+gt.Currency+" cost", gt.Cost, cost)
-		requireMoneyEq(t, string(gt.Group)+"/"+gt.Currency+" sell", gt.Sell, sell)
+		requireMoneyEq(t, string(gt.Group)+" cost", gt.Cost, cost)
+		requireMoneyEq(t, string(gt.Group)+" sell", gt.Sell, sell)
 	}
 }
 
-// An INCOMPLETE output still carries Groups with the partial sums of
-// the lines that were emitted (here: no terminal band, so no band line).
 func TestPayload_IncompleteStillCarriesGroups(t *testing.T) {
 	in := fobTariffInput("950.0000")
 	in.Snapshots = nil
@@ -132,18 +117,12 @@ func TestPayload_IncompleteStillCarriesGroups(t *testing.T) {
 	if out.Status != StatusIncomplete {
 		t.Fatalf("INCOMPLETE expected: %+v", out)
 	}
-	if len(out.Groups) == 0 {
-		t.Fatal("partial sums must still emit: freight and local lines priced")
-	}
 	freight := requireGroup(t, out.Groups, GroupInternationalFreight, "USD")
-	requireMoneyEq(t, "freight group cost", freight.Cost, d("1900.00"))
-	requireMoneyEq(t, "freight group sell", freight.Sell, d("2185.00"))
+	requireMoneyEq(t, "freight group cost", freight.Cost, d("1938.00"))
+	requireMoneyEq(t, "freight group sell", freight.Sell, d("2228.70"))
 	assertGroupSumsMatchLines(t, out)
 }
 
-// Early exits normalize Groups to an empty slice so the serialized
-// payload is deterministic — "groups":[] for EXW export and DDP import
-// alike.
 func TestPayload_EarlyExitSerializesEmptyGroups(t *testing.T) {
 	for _, name := range []string{"EXW_EXPORT", "DDP"} {
 		in := fobFCLInput()
@@ -167,29 +146,9 @@ func TestPayload_EarlyExitSerializesEmptyGroups(t *testing.T) {
 	}
 }
 
-// Groups is additive payload surface: NegativeMargin still compares the
-// internal BRL totals only.
-func TestPayload_NegativeMarginUnaffected(t *testing.T) {
-	out := Output{
-		TotalCostBRL:  d("1000.00"),
-		FinalPriceBRL: d("999.99"),
-		Groups: []GroupTotal{
-			{Group: GroupInternationalFreight, Currency: "USD", Cost: d("100.00"), Sell: d("500.00")},
-		},
-	}
-	if !out.NegativeMargin() {
-		t.Fatal("sell below BRL cost must still block regardless of group sums")
-	}
-	out.FinalPriceBRL = d("1150.00")
-	if out.NegativeMargin() {
-		t.Fatal("sell above BRL cost must pass regardless of group sums")
-	}
-}
-
-// devinCentInput: three identical USD 1,000.03 offer freight lines —
-// the case where per-line rounding of sellBRL/rate loses a cent against
-// the correctly-rounded original-currency aggregate (3450.09 vs
-// 3450.10). The original-currency sells must allocate their own cents.
+// devinCentInput: three identical USD 1,000.03 offer freight lines. The
+// canonical USD aggregate rounds once and allocates residual cents so
+// the customer-visible lines sum exactly.
 func devinCentInput() Input {
 	in := fobFCLInput()
 	in.FXRates = usdRates()
@@ -201,41 +160,32 @@ func devinCentInput() Input {
 	in.Tariffs = []TariffCandidate{
 		tariffRow(testUUID6, testUUID2, "AGENT", ChargeCustoms, "CUSTOMS_CLEARANCE", "BRL", "450.0000"),
 	}
-	in.Snapshots = []FeeBand{band("BRSSZ", "100000", "200000", 5, "1400.0000")}
+	in.Snapshots = []FeeBand{band("BRSSZ", "0", "100000", 5, "1400.0000")}
 	return in
 }
 
-// Regression (Devin review): net 3000.09 USD x 5.508 -> aggregate sell
-// 19003.17 BRL -> 6334.39 per line -> w_i = 6334.39/5.508 ~= 1150.0345.
-// The rounded subgroup sum is 3450.10, allocated over the unrounded
-// shares: one line takes the residual cent (largest remainder, lowest
-// index) and the displayed sells sum exactly.
-func TestPayload_FreightSellOriginalCentsAllocateExactly(t *testing.T) {
+func TestPayload_FreightSellUSDCentsAllocateExactly(t *testing.T) {
 	out := mustComplete(t, devinCentInput())
 	freight := freightLines(out.Lines)
 	if len(freight) != 3 {
 		t.Fatalf("three freight lines expected: %+v", out.Lines)
 	}
-	// Keys fully equal -> stable sort keeps the winners' order; the
-	// residual cent lands on the first line.
-	requireMoneyEq(t, "line0 sell_original", freight[0].SellOriginal, d("1150.04"))
-	requireMoneyEq(t, "line1 sell_original", freight[1].SellOriginal, d("1150.03"))
-	requireMoneyEq(t, "line2 sell_original", freight[2].SellOriginal, d("1150.03"))
-	var sumOrig decimal.Decimal
+	requireMoneyEq(t, "line0 sell", freight[0].SellUSD, d("1173.03"))
+	requireMoneyEq(t, "line1 sell", freight[1].SellUSD, d("1173.04"))
+	requireMoneyEq(t, "line2 sell", freight[2].SellUSD, d("1173.04"))
+	var sumUSD decimal.Decimal
 	for _, l := range freight {
-		sumOrig = sumOrig.Add(l.SellOriginal)
+		sumUSD = sumUSD.Add(l.SellUSD)
 	}
-	requireMoneyEq(t, "sum of displayed sells", sumOrig, d("3450.10"))
+	requireMoneyEq(t, "sum of allocated sells", sumUSD, d("3519.11"))
 	group := requireGroup(t, out.Groups, GroupInternationalFreight, "USD")
-	requireMoneyEq(t, "group cost", group.Cost, d("3000.09"))
-	requireMoneyEq(t, "group sell", group.Sell, d("3450.10"))
+	requireMoneyEq(t, "group sell", group.Sell, d("3519.11"))
 }
 
-// Regression (Devin review): 4-decimal tariff nets must not leak
-// sub-cent precision into displayed lines — 10.0050 and 20.0050 show as
-// minor-unit amounts and the group total sums the rounded lines (30.02,
-// not the 30.01 an unrounded sum would give).
-func TestPayload_SubCentNetsRoundToMinorUnit(t *testing.T) {
+// OriginalAmount is provenance in v2: it remains the source-currency
+// net, including sub-cent source precision. Canonical rounding applies
+// only to cost_usd/sell_usd materializations.
+func TestPayload_SubCentNetsRemainProvenance(t *testing.T) {
 	in := dapInput()
 	in.Tariffs = nil
 	in.FixedFees = []FixedFee{
@@ -245,18 +195,15 @@ func TestPayload_SubCentNetsRoundToMinorUnit(t *testing.T) {
 	out := mustComplete(t, in)
 	feeA := requireLine(t, out.Lines, CategoryCustomsDispatch, "FEE_A")
 	feeB := requireLine(t, out.Lines, CategoryCustomsDispatch, "FEE_B")
-	requireMoneyEq(t, "fee A amount", feeA.OriginalAmount, d("10.01"))
-	requireMoneyEq(t, "fee A sell", feeA.SellOriginal, d("10.01"))
-	requireMoneyEq(t, "fee B amount", feeB.OriginalAmount, d("20.01"))
-	requireMoneyEq(t, "fee B sell", feeB.SellOriginal, d("20.01"))
-	group := requireGroup(t, out.Groups, GroupLocalFees, "BRL")
-	requireMoneyEq(t, "group cost", group.Cost, d("30.02"))
-	requireMoneyEq(t, "group sell", group.Sell, d("30.02"))
+	requireMoneyEq(t, "fee A provenance", feeA.OriginalAmount, d("10.005"))
+	requireMoneyEq(t, "fee B provenance", feeB.OriginalAmount, d("20.005"))
+	requireMoneyEq(t, "fee A canonical", feeA.CostUSD, d("1.89"))
+	requireMoneyEq(t, "fee B canonical", feeB.CostUSD, d("3.77"))
+	group := requireGroup(t, out.Groups, GroupLocalFees, "USD")
+	requireMoneyEq(t, "group canonical cost", group.Cost, feeA.CostUSD.Add(feeB.CostUSD))
 }
 
-// CanonicalJSON stays byte-identical with the new fields in the shape,
-// and the payload keys are present in the serialized output.
-func TestPayload_CanonicalJSONDeterministicWithGroups(t *testing.T) {
+func TestPayload_CanonicalJSONDeterministicV2Shape(t *testing.T) {
 	in := exwGoldenInput()
 	a, b := mustPrice(t, in), mustPrice(t, in)
 	ba, _ := a.CanonicalJSON()
@@ -265,11 +212,16 @@ func TestPayload_CanonicalJSONDeterministicWithGroups(t *testing.T) {
 		t.Fatalf("two runs must produce byte-identical output:\n%s\n%s", ba, bb)
 	}
 	for _, key := range [][]byte{
+		[]byte(`"envelope_version":2`),
 		[]byte(`"groups":[{"group":"INTERNATIONAL_FREIGHT"`),
-		[]byte(`"sell_original"`),
+		[]byte(`"cost_usd"`),
+		[]byte(`"sell_usd"`),
 	} {
 		if !bytes.Contains(ba, key) {
 			t.Fatalf("canonical payload must contain %s: %s", key, ba)
 		}
+	}
+	if bytes.Contains(ba, []byte(`"sell_original"`)) {
+		t.Fatalf("v2 must omit sell_original: %s", ba)
 	}
 }

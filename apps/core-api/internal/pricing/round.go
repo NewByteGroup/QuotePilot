@@ -6,7 +6,8 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// cent is one BRL cent; the residual allocator moves whole cents only.
+// cent is one cent in either materialized currency; the residual
+// allocator moves whole cents only.
 var cent = decimal.RequireFromString("0.01")
 
 // roundMoney rounds half-up to the cent (spec §7; shopspring's Round
@@ -16,26 +17,27 @@ func roundMoney(d decimal.Decimal) decimal.Decimal {
 	return d.Round(2)
 }
 
-// fclFreightSell implements spec §5 FCL:
-// sell = Net_Ocean + max(Net_Ocean x MarkupRate, floorBRL) where
-// floorBRL is min_markup_usd x containers converted to BRL (a NULL
-// min_markup_usd means floor 0). Computed on the unrounded aggregate so
-// the sell total splits exactly afterwards; the result is rounded once.
-// floorBound reports MIN_MARKUP_APPLIED: the floor strictly exceeds the
+// fclFreightSell implements spec §5 FCL in canonical USD:
+// sell = Net_Ocean + max(Net_Ocean x MarkupRate, floorUSD) where
+// floorUSD is min_markup_usd x containers (a NULL min_markup_usd means
+// floor 0). The input floor is already USD-native in v2, so there is no
+// conversion leg. Computed on the unrounded aggregate so the sell total
+// splits exactly afterwards; the result is rounded once. floorBound
+// reports MIN_MARKUP_APPLIED: the floor strictly exceeds the
 // proportional markup.
-func fclFreightSell(netBRL, markupRate, floorBRL decimal.Decimal) (decimal.Decimal, bool) {
-	proportional := netBRL.Mul(markupRate)
+func fclFreightSell(netUSD, markupRate, floorUSD decimal.Decimal) (decimal.Decimal, bool) {
+	proportional := netUSD.Mul(markupRate)
 	markup := proportional
-	floorBound := floorBRL.GreaterThan(proportional)
+	floorBound := floorUSD.GreaterThan(proportional)
 	if floorBound {
-		markup = floorBRL
+		markup = floorUSD
 	}
-	return roundMoney(netBRL.Add(markup)), floorBound
+	return roundMoney(netUSD.Add(markup)), floorBound
 }
 
 // airFreightSell implements spec §5 AIR: sell = base net x (1 + M).
-func airFreightSell(netBRL, markupRate decimal.Decimal) decimal.Decimal {
-	return roundMoney(netBRL.Mul(decimal.NewFromInt(1).Add(markupRate)))
+func airFreightSell(netUSD, markupRate decimal.Decimal) decimal.Decimal {
+	return roundMoney(netUSD.Mul(decimal.NewFromInt(1).Add(markupRate)))
 }
 
 // allocateCents distributes an already-rounded aggregate across parts

@@ -98,7 +98,11 @@ func BuildUSDDisplay(lines []Line, rates []FXRate, pricedAt time.Time) *USDDispl
 	return display
 }
 
-// QuoteUSDDisplay returns a compatible stored projection, or a rate-free historical USD view.
+// QuoteUSDDisplay returns a compatible stored projection. For v2 the
+// projection is a straight read of the canonical USD lines and pins —
+// never a second conversion. For v1 it preserves the historical
+// original-currency projection behavior, including the rate-free USD-only
+// fallback for old rows.
 func (o Output) QuoteUSDDisplay() *USDDisplay {
 	if o.USDDisplay != nil {
 		if o.USDDisplay.Version != usdDisplayVersion || len(o.USDDisplay.SellLines) != len(o.Lines) {
@@ -106,8 +110,45 @@ func (o Output) QuoteUSDDisplay() *USDDisplay {
 		}
 		return o.USDDisplay
 	}
-	if o.Status != StatusComplete || len(USDDisplayCurrencies(o.Lines)) != 0 {
+	if o.Status != StatusComplete {
+		return nil
+	}
+	if o.EnvelopeVersion == EnvelopeVersion2 {
+		return canonicalUSDDisplay(o.Lines, ptaxPinRates(o.FXApplied))
+	}
+	if len(USDDisplayCurrencies(o.Lines)) != 0 {
 		return nil
 	}
 	return BuildUSDDisplay(o.Lines, nil, time.Time{})
+}
+
+// ptaxPinRates projects unique PTAX pins back to FXRate rows for the
+// transitional display shape. Spread is intentionally dropped because
+// USDDisplay.Rates has no spread member; dedupe keeps one row per
+// (currency, date, rate) even when carrier and unspread uses both pin
+// the same PTAX row.
+func ptaxPinRates(pins []FXApplied) []FXRate {
+	type key struct {
+		currency string
+		date     time.Time
+		rate     string
+	}
+	seen := make(map[key]struct{}, len(pins))
+	out := make([]FXRate, 0, len(pins))
+	for _, pin := range pins {
+		if pin.Source != FXSourcePTAX {
+			continue
+		}
+		day := pin.Date.UTC().Truncate(24 * time.Hour)
+		k := key{pin.Currency, day, pin.Rate.String()}
+		if _, ok := seen[k]; ok {
+			continue
+		}
+		seen[k] = struct{}{}
+		out = append(out, FXRate{Source: pin.Source, Currency: pin.Currency, Date: day, Rate: pin.Rate})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return rateLess(out[i].Source, out[i].Currency, out[i].Date, out[j].Source, out[j].Currency, out[j].Date)
+	})
+	return out
 }

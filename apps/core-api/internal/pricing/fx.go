@@ -7,22 +7,24 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// fxResolver resolves pinned exchange rates per spec §6. Rates are
-// looked up newest-first at or before their target date so a stale
-// bulletin still prices and is flagged STALE_FX; a currency with no
-// usable rate is recorded as missing and the caller raises
-// MISSING_FX/MISSING_CUSTOMS_FX.
+// fxResolver resolves the canonical PTAX conversion pins (spec
+// 2026-12-01 D2/D6). The lookup is anchored at PricedAt, targets the
+// previous business day and accepts the newest positive PTAX row inside
+// the inclusive 14-calendar-day window — exactly displayPTAX's policy,
+// promoted from display projection to pricing basis. CARRIER and
+// CUSTOMS rows may still be present in Input for historical readers,
+// but never participate in v2 conversion.
 type fxResolver struct {
-	rates       []FXRate // sorted by (source, currency, date)
-	quoteDate   time.Time
-	prevBizDay  time.Time
+	rates       []FXRate
+	pricedAt    time.Time
 	spread      decimal.Decimal
 	applied     []FXApplied
 	appliedSeen map[string]struct{}
 	missing     map[string]bool
-	customsMiss bool
 	ptaxUsed    bool
-	customsUsed bool
+	usdRate     FXRate
+	usdOK       bool
+	usdLookedUp bool
 }
 
 func newFXResolver(in Input) *fxResolver {
@@ -34,8 +36,7 @@ func newFXResolver(in Input) *fxResolver {
 	})
 	return &fxResolver{
 		rates:       rates,
-		quoteDate:   in.QuoteDate,
-		prevBizDay:  prevBusinessDay(in.QuoteDate),
+		pricedAt:    in.PricedAt,
 		spread:      in.FXSafetySpread,
 		appliedSeen: make(map[string]struct{}),
 		missing:     make(map[string]bool),
@@ -54,91 +55,94 @@ func rateLess(srcA, ccyA string, dA time.Time, srcB, ccyB string, dB time.Time) 
 	return dA.Before(dB)
 }
 
-// resolve returns the effective rate (base × (1 + s_org) on the carrier
-// path) and the flags to stamp on the line. ok is false when no usable
-// rate exists; the currency is then recorded for MISSING_FX.
-func (r *fxResolver) resolve(carrierPath bool, currency string) (decimal.Decimal, []string, bool) {
-	if currency == "BRL" {
-		return decimal.NewFromInt(1), nil, true
-	}
-	if carrierPath {
-		return r.resolveCarrier(currency)
-	}
-	return r.resolvePTAX(currency)
+// fxConversion is one original-currency-to-USD conversion path.
+// Numerator is BRL per source unit (exactly 1 for BRL), already
+// including the carrier safety spread when that path applies;
+// denominator is the pinned BRL-per-USD PTAX row without spread.
+// legacyRate is the v1-compatible numerator materialization stored on
+// the line for provenance; it is never a USD conversion factor.
+type fxConversion struct {
+	numerator   decimal.Decimal
+	denominator decimal.Decimal
+	legacyRate  decimal.Decimal
 }
 
-// resolveCarrier implements "carrier-charged lines": carrier rate for
-// QuoteDate times (1 + s_org), else PTAX previous business day sell
-// times (1 + s_org) flagged FX_FALLBACK.
-func (r *fxResolver) resolveCarrier(currency string) (decimal.Decimal, []string, bool) {
-	if rate, ok := r.latest(FXSourceCarrier, currency, r.quoteDate); ok {
-		r.record(rate, r.spread)
-		return withSpread(rate.Rate, r.spread), staleFlag(rate, r.quoteDate), true
-	}
-	if rate, ok := r.latest(FXSourcePTAX, currency, r.prevBizDay); ok {
-		r.ptaxUsed = true
-		r.record(rate, r.spread)
-		return withSpread(rate.Rate, r.spread), append(staleFlag(rate, r.quoteDate), FlagFXFallback), true
-	}
-	r.missing[currency] = true
-	return decimal.Zero, nil, false
+// usd converts amount without rounding the intermediate BRL pivot as a
+// separate pricing input: the multiplication and division are one pivot
+// expression, and only the materialized cent amount is rounded later.
+func (c fxConversion) usd(amount decimal.Decimal) decimal.Decimal {
+	return amount.Mul(c.numerator).Div(c.denominator)
 }
 
-// resolvePTAX prices non-carrier lines: previous business day sell
-// rate with no spread (spec §6: the spread protects carrier drift only).
-func (r *fxResolver) resolvePTAX(currency string) (decimal.Decimal, []string, bool) {
-	rate, ok := r.latest(FXSourcePTAX, currency, r.prevBizDay)
+// resolve returns the conversion for one candidate and the flags to
+// stamp on its line. Carrier-charged candidates multiply a non-BRL
+// numerator by (1 + fx_safety_spread); because the same PTAX row is the
+// USD numerator and denominator for a USD charge, those legs cancel and
+// the charge still takes exactly amount × (1 + spread). BRL never takes
+// the spread. The unspread USD pin is always required so transitional
+// BRL amounts can derive honestly.
+func (r *fxResolver) resolve(carrierPath bool, currency string) (fxConversion, []string, bool) {
+	var numeratorRate FXRate
+	numeratorNeeded := currency != "BRL"
+	numeratorOK := true
+	if numeratorNeeded {
+		numeratorRate, numeratorOK = r.ptax(currency)
+	}
+	usdRate, usdOK := r.usdDenominator()
+	if !numeratorOK || !usdOK {
+		return fxConversion{}, nil, false
+	}
+
+	numerator := decimal.NewFromInt(1)
+	spread := decimal.Zero
+	if numeratorNeeded {
+		if carrierPath {
+			spread = r.spread
+		}
+		numerator = withSpread(numeratorRate.Rate, spread)
+		r.record(numeratorRate, spread)
+	}
+	r.record(usdRate, decimal.Zero)
+	conv := fxConversion{
+		numerator:   numerator,
+		denominator: usdRate.Rate,
+		legacyRate:  numerator,
+	}
+	if numeratorNeeded {
+		return conv, conversionFlags(r.pricedAt, numeratorRate, usdRate), true
+	}
+	return conv, conversionFlags(r.pricedAt, usdRate), true
+}
+
+// ptax returns the newest acceptable PTAX row for currency under the
+// canonical window. A missing row is a generic MISSING_FX currency gap;
+// there is no live-rate or CARRIER/CUSTOMS substitute in v2.
+func (r *fxResolver) ptax(currency string) (FXRate, bool) {
+	rate, ok := displayPTAX(r.rates, currency, r.pricedAt)
 	if !ok {
 		r.missing[currency] = true
-		return decimal.Zero, nil, false
+		return FXRate{}, false
 	}
 	r.ptaxUsed = true
-	r.record(rate, decimal.Zero)
-	return rate.Rate, staleFlag(rate, r.quoteDate), true
+	return rate, true
 }
 
-// customs resolves the CUSTOMS rate for the goods value that feeds the
-// import CIF base (Q6 default; CUSTOMS_RATE_UNCONFIRMED is recorded by
-// the caller). Missing it is its own reason, not generic MISSING_FX.
-func (r *fxResolver) customs(currency string) (decimal.Decimal, []string, bool) {
-	if currency == "BRL" {
-		return decimal.NewFromInt(1), nil, true
+// usdDenominator resolves the single USD pin once per pricing run. It
+// is deliberately unspread: the pin both cancels the USD pivot leg and
+// derives transitional BRL materializations from canonical USD amounts.
+func (r *fxResolver) usdDenominator() (FXRate, bool) {
+	if r.usdLookedUp {
+		return r.usdRate, r.usdOK
 	}
-	rate, ok := r.latest(FXSourceCustoms, currency, r.quoteDate)
-	if !ok {
-		r.customsMiss = true
-		return decimal.Zero, nil, false
-	}
-	r.customsUsed = true
-	r.record(rate, decimal.Zero)
-	return rate.Rate, staleFlag(rate, r.quoteDate), true
-}
-
-// latest returns the newest rate for (source, currency) dated at or
-// before maxDate. Newest-at-or-before makes a stale bulletin usable and
-// STALE_FX meaningful; rates newer than the target are never touched.
-func (r *fxResolver) latest(source, currency string, maxDate time.Time) (FXRate, bool) {
-	var best FXRate
-	found := false
-	limit := maxDate.UTC().Truncate(24 * time.Hour)
-	for _, rate := range r.rates {
-		if rate.Source != source || rate.Currency != currency {
-			continue
-		}
-		d := rate.Date.UTC().Truncate(24 * time.Hour)
-		if d.After(limit) {
-			continue
-		}
-		if !found || d.After(best.Date.UTC().Truncate(24*time.Hour)) {
-			best, found = rate, true
-		}
-	}
-	return best, found
+	r.usdLookedUp = true
+	r.usdRate, r.usdOK = r.ptax("USD")
+	return r.usdRate, r.usdOK
 }
 
 // record appends to FXApplied deduped by the full applied tuple — the
-// same (source, currency, date) can legitimately appear with and
-// without the org spread (spec §6 carrier vs non-carrier paths).
+// same PTAX row legitimately appears with spread zero and with the org
+// spread because non-carrier/denominator and carrier-numerator uses are
+// different multipliers (spec 2026-12-01 §v2 groups and FX pins).
 func (r *fxResolver) record(rate FXRate, spread decimal.Decimal) {
 	key := rate.Source + "|" + rate.Currency + "|" +
 		rate.Date.UTC().Truncate(24*time.Hour).Format(time.RFC3339) + "|" +
@@ -157,9 +161,7 @@ func (r *fxResolver) record(rate FXRate, spread decimal.Decimal) {
 }
 
 // appliedRates returns the deduped applied rates sorted by (source,
-// currency, date, spread) so no map order reaches the output. The
-// spread is part of the key because the same PTAX rate legitimately
-// appears with and without the org spread (carrier vs non-carrier).
+// currency, date, spread) so no map order reaches the output.
 func (r *fxResolver) appliedRates() []FXApplied {
 	out := make([]FXApplied, len(r.applied))
 	copy(out, r.applied)
@@ -190,8 +192,22 @@ func withSpread(rate, spread decimal.Decimal) decimal.Decimal {
 	return rate.Mul(decimal.NewFromInt(1).Add(spread))
 }
 
-// staleFlag appends STALE_FX when the applied rate is older than one
-// business day before the quote date (spec §6).
+// conversionFlags preserves the v1 audit flag vocabulary where it still
+// applies: any pinned PTAX row older than one business day before the
+// pricing anchor marks STALE_FX. FX_FALLBACK is not emitted in v2
+// because there is no carrier-rate path to fall back from.
+func conversionFlags(pricedAt time.Time, rates ...FXRate) []string {
+	for _, rate := range rates {
+		if businessDaysBetween(rate.Date, pricedAt) > 1 {
+			return []string{FlagStaleFX}
+		}
+	}
+	return nil
+}
+
+// staleFlag is retained for the v1 reader/test vocabulary. v2 uses
+// conversionFlags directly because a conversion has numerator and
+// denominator pins rather than one effective rate.
 func staleFlag(rate FXRate, quoteDate time.Time) []string {
 	if businessDaysBetween(rate.Date, quoteDate) > 1 {
 		return []string{FlagStaleFX}
@@ -200,8 +216,9 @@ func staleFlag(rate FXRate, quoteDate time.Time) []string {
 }
 
 // prevBusinessDay steps one business day back from d, skipping weekend
-// days only — holidays need a calendar the MVP does not have (Q7,
-// recorded as PTAX_PREV_BUSINESS_DAY_SELL).
+// days only — holidays need a calendar the MVP does not have. Holiday
+// gaps are instead covered by the canonical window selecting the newest
+// available prior bulletin.
 func prevBusinessDay(d time.Time) time.Time {
 	day := d.UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
 	for day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {

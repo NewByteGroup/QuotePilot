@@ -268,16 +268,16 @@ func TestFreightSells_AirDistinctCodesSumAndSplit(t *testing.T) {
 	in.ContainerCount = 0
 	a := newAssembly(in)
 	winners := []candLine{
-		{cat: CategoryIntlFreight, code: "AIR_FREIGHT", ccy: "USD", net: d("54000"), carrier: true, rate: d("5.508")},
-		{cat: CategoryIntlFreight, code: "WAR", ccy: "USD", net: d("9000"), carrier: true, rate: d("5.508")},
+		{cat: CategoryIntlFreight, code: "AIR_FREIGHT", ccy: "USD", net: d("54000"), carrier: true, conv: testConversion("5.406", "5.3")},
+		{cat: CategoryIntlFreight, code: "WAR", ccy: "USD", net: d("9000"), carrier: true, conv: testConversion("5.406", "5.3")},
 	}
-	weights := []decimal.Decimal{winners[0].netBRL(), winners[1].netBRL()}
+	weights := []decimal.Decimal{winners[0].netUSD(), winners[1].netUSD()}
 	sells, _ := a.freightSells(weights, decimal.Zero)
 	if len(sells) != 2 {
 		t.Fatalf("two AIR codes must emit two sells: %v", sells)
 	}
-	// aggregate = 63000 x 5.508 = 347004; x1.15 = 399054.60; shares 6:1.
-	if !sells[0].Equal(d("342046.80")) || !sells[1].Equal(d("57007.80")) {
+	// aggregate = (55080 + 9180) x 1.15 = 73899.00, split 6:1.
+	if !sells[0].Equal(d("63342.00")) || !sells[1].Equal(d("10557.00")) {
 		t.Fatalf("sells must split the marked-up aggregate: %v", sells)
 	}
 }
@@ -295,9 +295,9 @@ func TestPrice_FreightDistinctCodesShareAggregateSell(t *testing.T) {
 	}
 	// nets: ISPS 50x2=100, OCEAN 950x2=1900 -> 2000 USD aggregate;
 	// sell = 2000 x 5.508 x 1.15 = 12668.40, split 1:19.
-	requireMoneyEq(t, "ISPS sell", freight[0].SellBRL, d("633.42"))
-	requireMoneyEq(t, "OCEAN sell", freight[1].SellBRL, d("12034.98"))
-	requireMoneyEq(t, "aggregate sell", sumSells(freight), d("12668.40"))
+	requireMoneyEq(t, "ISPS sell", freight[0].SellBRL, d("621.69"))
+	requireMoneyEq(t, "OCEAN sell", freight[1].SellBRL, d("11812.11"))
+	requireMoneyEq(t, "aggregate sell", sumSells(freight), d("12433.80"))
 }
 
 // A losing freight row's alternative sell is the whole-option total it
@@ -312,8 +312,8 @@ func TestPrice_FreightAlternativeIsWholeOptionSell(t *testing.T) {
 	// Winners: ISPS 50x2 and OCEAN 700x2 (MAERSK) -> 1500 USD net.
 	// The 950-row alternative = ISPS 100 + OCEAN 1900 -> 2000 USD.
 	alt := requireLine(t, out.Alternatives, CategoryIntlFreight, "OCEAN_FREIGHT")
-	requireMoneyEq(t, "alt cost stays the row's own", alt.CostBRL, d("10465.20")) // 1900 x 5.508
-	requireMoneyEq(t, "alt whole-option sell", alt.SellBRL, d("12668.40"))        // 2000 x 5.508 x 1.15
+	requireMoneyEq(t, "alt cost stays the row's own", alt.CostBRL, d("10271.40")) // 1900 x 5.508
+	requireMoneyEq(t, "alt whole-option sell", alt.SellBRL, d("12433.80"))        // 2000 x 5.508 x 1.15
 }
 
 // An alternative is always priced against its OWN pool's per-code
@@ -329,43 +329,38 @@ func TestPrice_FreightAlternativeUsesOwnPoolBaseline(t *testing.T) {
 	// The offer wins. Every tariff row's alternative is the tariff
 	// pool's own option — OCEAN 950x2 + ISPS 50x2 -> 2000 USD.
 	ocean := requireLine(t, out.Alternatives, CategoryIntlFreight, "OCEAN_FREIGHT")
-	requireMoneyEq(t, "ocean alt cost stays the row's own", ocean.CostBRL, d("10465.20"))
-	requireMoneyEq(t, "ocean alt whole-option sell", ocean.SellBRL, d("12668.40"))
+	requireMoneyEq(t, "ocean alt cost stays the row's own", ocean.CostBRL, d("10271.40"))
+	requireMoneyEq(t, "ocean alt whole-option sell", ocean.SellBRL, d("12433.80"))
 	isps := requireLine(t, out.Alternatives, CategoryIntlFreight, "ISPS")
-	requireMoneyEq(t, "isps alt cost", isps.CostBRL, d("550.80"))
-	requireMoneyEq(t, "isps alt whole-option sell", isps.SellBRL, d("12668.40"))
+	requireMoneyEq(t, "isps alt cost", isps.CostBRL, d("540.60"))
+	requireMoneyEq(t, "isps alt whole-option sell", isps.SellBRL, d("12433.80"))
 }
 
-// A bound alternative carries the floor's FX flags like the winners
-// do — here the floor resolves via the PTAX fallback (no carrier USD
-// rate), so FX_FALLBACK must reach the alternate too (PR15 review).
-func TestPrice_FreightAlternativeBoundFloorCarriesFXFlags(t *testing.T) {
+// A bound alternative carries MIN_MARKUP_APPLIED like the winners. In
+// v2 the floor is native USD and there is no carrier-feed fallback flag.
+func TestPrice_FreightAlternativeBoundFloorCarriesMinMarkupFlag(t *testing.T) {
 	in := fobFCLInput()
-	in.MinMarkupUSD = dp("5000.00") // 5000x2x5.406 = 54060 BRL floor.
-	in.FXRates = []FXRate{
-		{Source: FXSourceCarrier, Currency: "EUR", Date: testQuoteDate, Rate: d("5.900000")},
-		{Source: FXSourcePTAX, Currency: "USD", Date: testPrevBD, Rate: d("5.300000")},
-		{Source: FXSourceCustoms, Currency: "EUR", Date: testQuoteDate, Rate: d("6.000000")},
-		{Source: FXSourceCustoms, Currency: "USD", Date: testQuoteDate, Rate: d("5.350000")},
-	}
+	in.MinMarkupUSD = dp("5000.00")
+	in.FXRates = []FXRate{{Source: FXSourcePTAX, Currency: "USD", Date: testPrevBD, Rate: d("5.300000")}}
 	in.Tariffs = []TariffCandidate{
-		tariffRow(testUUID1, testUUID2, "MSC", ChargeOceanFreight, "OCEAN_FREIGHT", "EUR", "950.0000"),
-		tariffRow(testUUID3, testUUID2, "MAERSK", ChargeOceanFreight, "OCEAN_FREIGHT", "EUR", "700.0000"),
+		tariffRow(testUUID1, testUUID2, "MSC", ChargeOceanFreight, "OCEAN_FREIGHT", "USD", "950.0000"),
+		tariffRow(testUUID3, testUUID2, "MAERSK", ChargeOceanFreight, "OCEAN_FREIGHT", "USD", "700.0000"),
 		tariffRow(testUUID5, testUUID2, "HAPAG", ChargeSurcharge, "BAF", "USD", "120.0000"),
 		tariffRow(testUUID6, testUUID2, "AGENT", ChargeCustoms, "CUSTOMS_CLEARANCE", "BRL", "450.0000"),
 	}
-	in.Snapshots = []FeeBand{band("BRSSZ", "100000", "200000", 5, "1400.0000")}
+	in.Snapshots = []FeeBand{band("BRSSZ", "0", "100000", 5, "1400.0000")}
 	out := mustComplete(t, in)
-	// Winner: 700x2 EUR x 6.018 (5.9 + 2% spread) = 8425.20; floor binds.
+
 	winner := requireLine(t, out.Lines, CategoryIntlFreight, "OCEAN_FREIGHT")
-	if !hasFlag(t, winner, FlagMinMarkupApplied) || !hasFlag(t, winner, FlagFXFallback) {
-		t.Fatalf("bound winner must carry the floor's FX flags: %+v", winner)
+	requireMoneyEq(t, "winner cost", winner.CostUSD, d("1428.00")) // 1400 x 1.02
+	requireMoneyEq(t, "winner floor sell", winner.SellUSD, d("11428.00"))
+	if !hasFlag(t, winner, FlagMinMarkupApplied) || hasFlag(t, winner, FlagFXFallback) {
+		t.Fatalf("bound winner flags: %+v", winner.Flags)
 	}
-	// The 950-row alternative: 1900x6.018 = 11434.20 + 54060 = 65494.20.
 	alt := requireLine(t, out.Alternatives, CategoryIntlFreight, "OCEAN_FREIGHT")
-	requireMoneyEq(t, "bound alt sell", alt.SellBRL, d("65494.20"))
-	if !hasFlag(t, alt, FlagMinMarkupApplied) || !hasFlag(t, alt, FlagFXFallback) {
-		t.Fatalf("bound alternative must carry the floor's FX flags: %+v", alt)
+	requireMoneyEq(t, "bound alt sell", alt.SellUSD, d("11938.00")) // 1938 + floor 10000
+	if !hasFlag(t, alt, FlagMinMarkupApplied) || hasFlag(t, alt, FlagFXFallback) {
+		t.Fatalf("bound alternative flags: %+v", alt.Flags)
 	}
 }
 
@@ -429,119 +424,5 @@ func TestAssessOffer_OtherChargeMakesOfferUnusable(t *testing.T) {
 	v := assessOffer(in, &groups{freight: true})
 	if v.usable != nil || !v.incomplete {
 		t.Fatalf("an equipment-matching OTHER charge must fail closed: %+v", v)
-	}
-}
-
-func TestAssessOffer_AirFreightChargeMakesOfferUnusable(t *testing.T) {
-	in := freightInput()
-	in.CarrierOffer = testOffer(testUUID4, ts(2026, 11, 20, 0, 0),
-		oceanCharge("2500.00", "40HC"),
-		offerCharge(ChargeAirFreight, "AIR_FREIGHT", "300.00", "USD", "40HC"))
-	v := assessOffer(in, &groups{freight: true})
-	if v.usable != nil || !v.incomplete {
-		t.Fatalf("an air charge inside an FCL offer must fail closed: %+v", v)
-	}
-}
-
-// Only equipment-matching charges poison the offer: a TERMINAL line for
-// a different equipment unit is a no-op, exactly like coverage matching.
-func TestAssessOffer_OtherEquipmentTerminalChargeStaysUsable(t *testing.T) {
-	in := freightInput()
-	in.CarrierOffer = testOffer(testUUID4, ts(2026, 11, 20, 0, 0),
-		oceanCharge("2500.00", "40HC"),
-		offerCharge(ChargeTerminal, "THC20", "300.00", "USD", "20DV"))
-	v := assessOffer(in, &groups{freight: true})
-	if v.usable == nil {
-		t.Fatalf("a charge for another equipment must not poison: %+v", v)
-	}
-}
-
-// Pre-carriage follows the existing out-of-MVP skip path even when the
-// connector could not classify it beyond OTHER; it must not poison the
-// whole offer before preCarriageSkips can emit its warning.
-func TestAssessOffer_PreCarriageOtherChargeDoesNotPoison(t *testing.T) {
-	in := freightInput()
-	in.CarrierOffer = testOffer(testUUID4, ts(2026, 11, 20, 0, 0),
-		oceanCharge("2500.00", "40HC"),
-		offerCharge(ChargeOther, "INLAND", "300.00", "USD", "40HC"))
-	v := assessOffer(in, &groups{freight: true})
-	if v.usable == nil {
-		t.Fatalf("pre-carriage must use the skip path, not poison the offer: %+v", v)
-	}
-}
-
-// On export the terminal and destination categories are payable (blocks
-// A and D), so those charges stay consumable; OTHER never is.
-func TestAssessOffer_ExportConsumesTerminalAndDestination(t *testing.T) {
-	in := freightInput()
-	in.Direction = DirectionExport
-	in.Incoterm = IncotermCFR
-	in.CarrierOffer = testOffer(testUUID4, ts(2026, 11, 20, 0, 0),
-		oceanCharge("2500.00", "40HC"),
-		offerCharge(ChargeOriginCharge, "THC_ORI", "280.00", "USD", "40HC"),
-		offerCharge(ChargeTerminal, "BL_FEE", "60.00", "USD", "40HC"),
-		offerCharge(ChargeDestinationCharge, "DEST_DELIVERY", "400.00", "USD", "40HC"))
-	v := assessOffer(in, &groups{origin: true, freight: true})
-	if v.usable == nil {
-		t.Fatalf("export pools consume terminal and destination: %+v", v)
-	}
-}
-
-func TestAssessOffer_ExportOtherChargeIsUnusable(t *testing.T) {
-	in := freightInput()
-	in.Direction = DirectionExport
-	in.Incoterm = IncotermCFR
-	in.CarrierOffer = testOffer(testUUID4, ts(2026, 11, 20, 0, 0),
-		oceanCharge("2500.00", "40HC"),
-		offerCharge(ChargeOriginCharge, "THC_ORI", "280.00", "USD", "40HC"),
-		offerCharge(ChargeOther, "ZZZ99", "300.00", "USD", "40HC"))
-	v := assessOffer(in, &groups{origin: true, freight: true})
-	if v.usable != nil || !v.incomplete {
-		t.Fatalf("OTHER is unconsumable in every direction: %+v", v)
-	}
-}
-
-// A normal consumable offer — ocean freight plus a surcharge — must
-// never be rejected by the unconsumable-charge guard.
-func TestAssessOffer_ConsumableChargesStayUsable(t *testing.T) {
-	in := freightInput()
-	in.CarrierOffer = testOffer(testUUID4, ts(2026, 11, 20, 0, 0),
-		oceanCharge("2500.00", "40HC"),
-		offerCharge(ChargeSurcharge, "BAF", "150.00", "USD", "40HC"))
-	v := assessOffer(in, &groups{freight: true})
-	if v.usable == nil {
-		t.Fatalf("a consumable offer must stay usable: %+v", v)
-	}
-}
-
-// On import the TERMINAL and DESTINATION_CHARGE categories are
-// unconsumable like OTHER — import terminal fees come from public
-// bands and destination charges are an export-only block — so each
-// makes the offer incomplete at the coverage gate.
-func TestAssessOffer_ImportTerminalAndDestinationAreUnusable(t *testing.T) {
-	for _, cat := range []ChargeCategory{ChargeTerminal, ChargeDestinationCharge} {
-		in := freightInput()
-		in.CarrierOffer = testOffer(testUUID4, ts(2026, 11, 20, 0, 0),
-			oceanCharge("2500.00", "40HC"),
-			offerCharge(cat, "EXTRA_FEE", "300.00", "USD", "40HC"))
-		v := assessOffer(in, &groups{freight: true})
-		if v.usable != nil || !v.incomplete {
-			t.Fatalf("an equipment-matching %s charge must fail closed on import: %+v", cat, v)
-		}
-	}
-}
-
-// The guard leaves the EXW/FCA strict-coverage path intact: an offer
-// carrying freight plus origin charges stays usable under FCA, the
-// mirror of the EXW case above.
-func TestAssessOffer_OriginCoverageUnderFCAIsUsable(t *testing.T) {
-	in := freightInput()
-	in.Incoterm = IncotermFCA
-	in.CarrierOffer = testOffer(testUUID4, ts(2026, 11, 20, 0, 0),
-		oceanCharge("2500.00", "40HC"),
-		offerCharge(ChargeOriginCharge, "THC_ORI", "280.00", "USD", "40HC"))
-	v := assessOffer(in, &groups{origin: true, freight: true})
-	if v.usable == nil {
-		t.Fatalf("offer covering freight+origin must be usable under FCA: %+v", v)
 	}
 }

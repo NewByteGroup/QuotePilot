@@ -31,8 +31,9 @@ func airBaseNet(row TariffCandidate, kg decimal.Decimal) decimal.Decimal {
 }
 
 // candLine is a priced candidate before it becomes an audit Line: the
-// source-currency net amount plus the FX rate already resolved for it,
-// so selection can compare net BRL before any line exists.
+// source-currency net amount plus the canonical USD conversion already
+// resolved for it, so selection can compare net USD before any line
+// exists. The source amount stays untouched provenance.
 type candLine struct {
 	cat      Category
 	code     string
@@ -43,8 +44,8 @@ type candLine struct {
 	offerID  *uuid.UUID
 	ccy      string
 	net      decimal.Decimal
-	carrier  bool // carrier-charged → carrier FX path (spec §6)
-	rate     decimal.Decimal
+	carrier  bool // carrier-charged → spread on the PTAX numerator (spec D2)
+	conv     fxConversion
 	flags    []string
 	// allIn marks an AIR freight winner whose per-kg rate bundles
 	// FSC/SSC (spec 2026-11-28): separate fuel/security surcharge lines
@@ -52,10 +53,10 @@ type candLine struct {
 	allIn bool
 }
 
-// netBRL is the unrounded BRL cost used for cheapest-wins comparison
-// and for aggregate markup math.
-func (c candLine) netBRL() decimal.Decimal {
-	return c.net.Mul(c.rate)
+// netUSD is the unrounded canonical USD cost used for cheapest-wins
+// comparison and for aggregate markup math.
+func (c candLine) netUSD() decimal.Decimal {
+	return c.conv.usd(c.net)
 }
 
 // offerVerdict is the spec §4 step 4 decision on the input carrier
@@ -326,19 +327,19 @@ func offerFreightCands(in Input, o *CarrierOffer, fxr *fxResolver) []candLine {
 	return out
 }
 
-// priceCand resolves the candidate's FX rate; failure leaves it out and
-// the resolver records the missing currency.
+// priceCand resolves the candidate's canonical conversion; failure
+// leaves it out and the resolver records the missing currency.
 func priceCand(c *candLine, fxr *fxResolver) bool {
-	rate, flags, ok := fxr.resolve(c.carrier, c.ccy)
+	conv, flags, ok := fxr.resolve(c.carrier, c.ccy)
 	if !ok {
 		return false
 	}
-	c.rate = rate
+	c.conv = conv
 	c.flags = append(c.flags, flags...)
 	return true
 }
 
-// cheapestIdx returns the candidate with the lowest unrounded net BRL;
+// cheapestIdx returns the candidate with the lowest unrounded net USD;
 // ties break on the stable description for determinism.
 func cheapestIdx(cands []candLine) int {
 	best := 0
@@ -351,7 +352,7 @@ func cheapestIdx(cands []candLine) int {
 }
 
 func less(a, b candLine) bool {
-	if c := a.netBRL().Cmp(b.netBRL()); c != 0 {
+	if c := a.netUSD().Cmp(b.netUSD()); c != 0 {
 		return c < 0
 	}
 	return a.desc < b.desc

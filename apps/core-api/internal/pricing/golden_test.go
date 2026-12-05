@@ -79,7 +79,7 @@ func exwGoldenInput() Input {
 	in.FixedFees = []FixedFee{
 		{ChargeCode: "DOC", Description: "documentation", Category: CategoryOriginCharges, Amount: d("60.00"), Currency: "BRL"},
 	}
-	in.Snapshots = []FeeBand{band("BRSSZ", "100000", "200000", 5, "1400.0000")}
+	in.Snapshots = []FeeBand{band("BRSSZ", "0", "100000", 5, "1400.0000")}
 	return in
 }
 
@@ -94,8 +94,8 @@ func TestGolden_EXW_FCL_OfferBeatsTariffAlternative(t *testing.T) {
 	if freight.SourceType != SourceCarrierOffer {
 		t.Fatalf("offer must win freight: %+v", freight)
 	}
-	requireMoneyEq(t, "freight cost", freight.CostBRL, d("13770.00")) // 2500 x 5.508
-	requireMoneyEq(t, "freight sell", freight.SellBRL, d("15835.50")) // x1.15
+	requireMoneyEq(t, "freight cost", freight.CostBRL, d("13515.00")) // rounded 2550 USD x pinned 5.30
+	requireMoneyEq(t, "freight sell", freight.SellBRL, d("15542.25")) // rounded 2932.50 USD x pinned 5.30
 	if freight.CarrierOfferID == nil || *freight.CarrierOfferID != testUUID4 {
 		t.Fatalf("offer pin missing: %+v", freight)
 	}
@@ -108,8 +108,8 @@ func assertEXWAlternatives(t *testing.T, out Output) {
 		t.Fatalf("3 losing options expected: %+v", out.Alternatives)
 	}
 	alt := requireLine(t, out.Alternatives, CategoryIntlFreight, "OCEAN_FREIGHT")
-	requireMoneyEq(t, "alt cost", alt.CostBRL, d("8812.80"))  // 1600 x 5.508
-	requireMoneyEq(t, "alt sell", alt.SellBRL, d("10134.72")) // x1.15
+	requireMoneyEq(t, "alt cost", alt.CostBRL, d("8649.60")) // rounded 1632 USD x pinned 5.30
+	requireMoneyEq(t, "alt sell", alt.SellBRL, d("9947.04")) // rounded 1876.80 USD x pinned 5.30
 	if alt.PrivateTariffID == nil || *alt.PrivateTariffID != testUUID1 {
 		t.Fatalf("alt must pin the losing tariff: %+v", alt)
 	}
@@ -120,7 +120,7 @@ func assertEXWAlternatives(t *testing.T, out Output) {
 func TestGolden_EXW_PassThroughLinesAndTotals(t *testing.T) {
 	out := mustComplete(t, exwGoldenInput())
 	thc := requireLine(t, out.Lines, CategoryOriginCharges, "THC_ORI")
-	requireMoneyEq(t, "origin THC cost", thc.CostBRL, d("1325.00")) // 250 x PTAX 5.30
+	requireMoneyEq(t, "origin THC cost", thc.CostBRL, d("1325.00")) // derived 250 USD x pinned 5.30
 	requireMoneyEq(t, "origin THC sell", thc.SellBRL, d("1325.00")) // pass-through
 	doc := requireLine(t, out.Lines, CategoryOriginCharges, "DOC")
 	requireMoneyEq(t, "fixed fee", doc.CostBRL, d("60.00"))
@@ -132,26 +132,26 @@ func TestGolden_EXW_PassThroughLinesAndTotals(t *testing.T) {
 
 func assertEXWTerminalAndTotals(t *testing.T, out Output) {
 	t.Helper()
-	requireMoneyEq(t, "BAF cost", requireLine(t, out.Lines, CategorySurcharge, "BAF").CostBRL, d("660.96"))
+	requireMoneyEq(t, "BAF cost", requireLine(t, out.Lines, CategorySurcharge, "BAF").CostBRL, d("648.72"))
 	// CIF base = (20000 + 2500) x customs 5.35 = 120375 -> band [100k,200k).
 	term := requireLine(t, out.Lines, CategoryTerminalStorage, "TERMINAL_STORAGE")
 	requireMoneyEq(t, "terminal", term.CostBRL, d("1400.00"))
 	customs := requireLine(t, out.Lines, CategoryCustomsDispatch, "CUSTOMS_CLEARANCE")
-	requireMoneyEq(t, "customs", customs.CostBRL, d("450.00"))
-	requireMoneyEq(t, "TotalCostBRL", out.TotalCostBRL, d("17665.96"))
-	requireMoneyEq(t, "FinalPriceBRL", out.FinalPriceBRL, d("19731.46"))
+	requireMoneyEq(t, "customs", customs.CostBRL, d("450.02"))
+	requireMoneyEq(t, "TotalCostBRL", out.TotalCostBRL, d("17398.74"))
+	requireMoneyEq(t, "FinalPriceBRL", out.FinalPriceBRL, d("19425.99"))
 }
 
 // The EXW quote's audit surface: applied FX records, assumptions and
 // the stable inputs_hash.
 func TestGolden_EXW_AuditMetadata(t *testing.T) {
 	out := mustComplete(t, exwGoldenInput())
-	if len(out.FXApplied) != 3 {
-		t.Fatalf("carrier+PTAX+customs applications: %+v", out.FXApplied)
+	if len(out.FXApplied) != 2 {
+		t.Fatalf("PTAX denominator+carrier-spread applications: %+v", out.FXApplied)
 	}
 	for _, a := range []Assumption{AssumptionImportMatrixOnly, AssumptionTaxesExcluded,
 		AssumptionNoInsuranceLine, AssumptionPTAXPrevBusinessDay,
-		AssumptionCustomsRateUnconfirmed, AssumptionStorageFirstPeriodOnly,
+		AssumptionStorageFirstPeriodOnly,
 		AssumptionOfferStrictCoverage} {
 		if !hasAssumption(out, a) {
 			t.Fatalf("missing assumption %s in %v", a, out.Assumptions)
@@ -167,10 +167,10 @@ func TestGolden_FOB_FCL_TariffOnly(t *testing.T) {
 	out := mustComplete(t, fobTariffInput("950.0000"))
 	// CIF = (20000 + 1900) x 5.35 = 117165 -> band.
 	freight := requireLine(t, out.Lines, CategoryIntlFreight, "OCEAN_FREIGHT")
-	requireMoneyEq(t, "cost", freight.CostBRL, d("10465.20")) // 1900 x 5.508
-	requireMoneyEq(t, "sell", freight.SellBRL, d("12034.98")) // x1.15
-	requireMoneyEq(t, "total cost", out.TotalCostBRL, d("12976.16"))
-	requireMoneyEq(t, "final price", out.FinalPriceBRL, d("14545.94"))
+	requireMoneyEq(t, "cost", freight.CostBRL, d("10271.40")) // 1938 USD x pinned 5.30
+	requireMoneyEq(t, "sell", freight.SellBRL, d("11812.11")) // 2228.70 USD x pinned 5.30
+	requireMoneyEq(t, "total cost", out.TotalCostBRL, d("12770.14"))
+	requireMoneyEq(t, "final price", out.FinalPriceBRL, d("14310.85"))
 	if len(out.Alternatives) != 0 {
 		t.Fatalf("no alternatives without competition: %+v", out.Alternatives)
 	}
@@ -194,7 +194,7 @@ func TestGolden_CFR_DeclaredFreightFeedsCIF(t *testing.T) {
 	if !hasFlag(t, term, FlagDeclaredBasis) {
 		t.Fatalf("terminal band must carry DECLARED_BASIS: %+v", term)
 	}
-	requireMoneyEq(t, "final", out.FinalPriceBRL, d("1850.00")) // 450 + 1400
+	requireMoneyEq(t, "final", out.FinalPriceBRL, d("1850.02")) // derived line sums: 1400 + 450.02
 }
 
 // airMinInput: AIR FCA with a USD 1.00/kg air tariff and a USD 250
@@ -219,8 +219,8 @@ func TestGolden_AIR_MinAmountBinds(t *testing.T) {
 	out := mustComplete(t, airMinInput())
 	freight := requireLine(t, out.Lines, CategoryIntlFreight, "AIR_FREIGHT")
 	requireMoneyEq(t, "air net", freight.OriginalAmount, d("250.0000")) // min binds
-	requireMoneyEq(t, "air cost", freight.CostBRL, d("1377.00"))        // 250 x 5.508
-	requireMoneyEq(t, "air sell", freight.SellBRL, d("1583.55"))        // x1.15
+	requireMoneyEq(t, "air cost", freight.CostBRL, d("1351.50"))        // 255 USD x pinned 5.30
+	requireMoneyEq(t, "air sell", freight.SellBRL, d("1554.23"))        // 293.25 USD x pinned 5.30
 	if !hasAssumption(out, AssumptionAirFactor) {
 		t.Fatalf("AIR_FACTOR_166_67 assumption required: %v", out.Assumptions)
 	}
@@ -233,12 +233,12 @@ func TestGolden_AIR_VolumetricWins(t *testing.T) {
 	out := mustComplete(t, in)
 	freight := requireLine(t, out.Lines, CategoryIntlFreight, "AIR_FREIGHT")
 	requireMoneyEq(t, "volumetric net", freight.OriginalAmount, d("333.34"))
-	requireMoneyEq(t, "volumetric cost", freight.CostBRL, d("1836.04")) // 333.34 x 5.508
-	requireMoneyEq(t, "volumetric sell", freight.SellBRL, d("2111.44")) // x1.15
+	requireMoneyEq(t, "volumetric cost", freight.CostBRL, d("1802.05")) // 340.01 USD x pinned 5.30
+	requireMoneyEq(t, "volumetric sell", freight.SellBRL, d("2072.35")) // 391.01 USD x pinned 5.30
 }
 
 // airFallbackInput: AIR FCA priced entirely off PTAX (no carrier rate),
-// so the carrier path falls back with FX_FALLBACK (spec §10 case 5).
+// using canonical PTAX with no carrier-feed fallback (spec §10 case 5).
 func airFallbackInput() Input {
 	in := airFCAInput()
 	in.FXRates = []FXRate{
@@ -253,12 +253,12 @@ func airFallbackInput() Input {
 	return in
 }
 
-func TestGolden_AIR_FXFallback(t *testing.T) {
+func TestGolden_AIR_CanonicalPTAX(t *testing.T) {
 	out := mustComplete(t, airFallbackInput())
 	freight := requireLine(t, out.Lines, CategoryIntlFreight, "AIR_FREIGHT")
 	// chargeable = max(18000, 9000.18) = 18000; net = 63000; PTAX 5.30 x1.02.
-	if !hasFlag(t, freight, FlagFXFallback) {
-		t.Fatalf("freight line must flag FX_FALLBACK: %+v", freight.Flags)
+	if hasFlag(t, freight, FlagFXFallback) {
+		t.Fatalf("freight line must not flag v1 FX_FALLBACK: %+v", freight.Flags)
 	}
 	requireMoneyEq(t, "fallback rate", freight.FXRateUsed, d("5.406"))
 	requireMoneyEq(t, "fallback cost", freight.CostBRL, d("340578.00")) // 63000 x 5.406
@@ -273,7 +273,7 @@ func TestGolden_MinMarkupFloorBinds(t *testing.T) {
 	freight := requireLine(t, out.Lines, CategoryIntlFreight, "OCEAN_FREIGHT")
 	// net 1600 x 5.508 = 8812.80; proportional 15% = 1321.92;
 	// floor = 400 x 2 = 800 USD x 5.508 = 4406.40 BRL -> binds.
-	requireMoneyEq(t, "floor sell", freight.SellBRL, d("13219.20")) // 8812.80 + 4406.40
+	requireMoneyEq(t, "floor sell", freight.SellBRL, d("12889.60")) // 2432 USD x pinned 5.30
 	if !hasFlag(t, freight, FlagMinMarkupApplied) {
 		t.Fatalf("MIN_MARKUP_APPLIED required: %+v", freight.Flags)
 	}
@@ -361,7 +361,7 @@ func centAllocInput() Input {
 		tariffRow(testUUID5, testUUID2, "HAPAG", ChargeSurcharge, "BAF", "USD", "120.0000"),
 		tariffRow(testUUID6, testUUID2, "AGENT", ChargeCustoms, "CUSTOMS_CLEARANCE", "BRL", "450.0000"),
 	}
-	in.Snapshots = []FeeBand{band("BRSSZ", "100000", "200000", 5, "1400.0000")}
+	in.Snapshots = []FeeBand{band("BRSSZ", "0", "100000", 5, "1400.0000")}
 	return in
 }
 
@@ -374,12 +374,12 @@ func TestGolden_CentAllocationAcrossContainerLines(t *testing.T) {
 		t.Fatalf("two container lines expected: %+v", out.Lines)
 	}
 	// Sorted output puts the smaller original amount first.
-	requireMoneyEq(t, "line0 cost", freight[0].CostBRL, d("5507.94")) // 999.99 x 5.508
-	requireMoneyEq(t, "line1 cost", freight[1].CostBRL, d("5508.06")) // 1000.01 x 5.508
+	requireMoneyEq(t, "line0 cost", freight[0].CostBRL, d("5405.95")) // 1019.99 USD x pinned 5.30
+	requireMoneyEq(t, "line1 cost", freight[1].CostBRL, d("5406.05")) // 1020.01 USD x pinned 5.30
 	// Aggregate sell = 11016.00 x 1.15 = 12668.40, split proportionally.
-	requireMoneyEq(t, "allocated sell sum", sumSells(freight), d("12668.40"))
-	requireMoneyEq(t, "line0 sell", freight[0].SellBRL, d("6334.14"))
-	requireMoneyEq(t, "line1 sell", freight[1].SellBRL, d("6334.26"))
+	requireMoneyEq(t, "allocated sell sum", sumSells(freight), d("12433.80"))
+	requireMoneyEq(t, "line0 sell", freight[0].SellBRL, d("6216.85"))
+	requireMoneyEq(t, "line1 sell", freight[1].SellBRL, d("6216.95"))
 	// The quote price is exactly the sum of line sells (spec §7).
 	requireMoneyEq(t, "FinalPriceBRL == sum(SellBRL)", out.FinalPriceBRL, sumSells(out.Lines))
 }
@@ -399,7 +399,7 @@ func residualAllocInput() Input {
 		tariffRow(testUUID5, testUUID2, "HAPAG", ChargeSurcharge, "BAF", "USD", "120.0000"),
 		tariffRow(testUUID6, testUUID2, "AGENT", ChargeCustoms, "CUSTOMS_CLEARANCE", "BRL", "450.0000"),
 	}
-	in.Snapshots = []FeeBand{band("BRSSZ", "100000", "200000", 5, "1400.0000")}
+	in.Snapshots = []FeeBand{band("BRSSZ", "0", "100000", 5, "1400.0000")}
 	return in
 }
 
@@ -414,12 +414,12 @@ func TestGolden_CentAllocationNonzeroResidual(t *testing.T) {
 		t.Fatalf("three container lines expected: %+v", out.Lines)
 	}
 	// Sorted output orders by OriginalAmount: 900.00, 900.01, 900.04.
-	requireMoneyEq(t, "line0 cost", freight[0].CostBRL, d("4957.20")) // 900.00 x 5.508
-	requireMoneyEq(t, "line1 cost", freight[1].CostBRL, d("4957.26")) // 900.01 x 5.508
-	requireMoneyEq(t, "line2 cost", freight[2].CostBRL, d("4957.42")) // 900.04 x 5.508
-	requireMoneyEq(t, "line0 sell", freight[0].SellBRL, d("5700.78"))
-	requireMoneyEq(t, "line1 sell", freight[1].SellBRL, d("5700.84"))
-	requireMoneyEq(t, "line2 sell", freight[2].SellBRL, d("5701.04")) // +0.01 residual
-	requireMoneyEq(t, "allocated sell sum", sumSells(freight), d("17102.66"))
+	requireMoneyEq(t, "line0 cost", freight[0].CostBRL, d("4865.40")) // 918.00 USD x pinned 5.30
+	requireMoneyEq(t, "line1 cost", freight[1].CostBRL, d("4865.45")) // 918.01 USD x pinned 5.30
+	requireMoneyEq(t, "line2 cost", freight[2].CostBRL, d("4865.61")) // 918.04 USD x pinned 5.30
+	requireMoneyEq(t, "line0 sell", freight[0].SellBRL, d("5595.21"))
+	requireMoneyEq(t, "line1 sell", freight[1].SellBRL, d("5595.26"))
+	requireMoneyEq(t, "line2 sell", freight[2].SellBRL, d("5595.48"))
+	requireMoneyEq(t, "allocated sell sum", sumSells(freight), d("16785.95"))
 	requireMoneyEq(t, "FinalPriceBRL == sum(SellBRL)", out.FinalPriceBRL, sumSells(out.Lines))
 }

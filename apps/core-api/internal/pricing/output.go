@@ -8,31 +8,37 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// Output is the priced quote envelope (spec §2). Everything an analyst
-// must audit is a Line. Groups — the per-currency totals over the
-// lines' original-currency amounts — is the customer-facing payload;
-// TotalCostBRL/FinalPriceBRL are internal-only for the margin check and
-// the audit (RFC-001 §5). Both are sums of the rounded line amounts so
-// the math always adds up (spec §7).
+// Output is the priced quote envelope. New writes are envelope v2:
+// USD is the canonical computation and customer money space, while the
+// BRL totals are transitional materializations derived line-by-line at
+// the pinned PTAX USD rate (spec 2026-12-01, D1-D4). Both currency
+// totals are sums of the rounded line amounts so each currency
+// reconciles independently.
 type Output struct {
-	Status        Status          `json:"status"`
-	Reasons       []Reason        `json:"reasons"`
-	Lines         []Line          `json:"lines"`
-	Alternatives  []Line          `json:"alternatives"`
-	Groups        []GroupTotal    `json:"groups"`
-	TotalCostBRL  decimal.Decimal `json:"total_cost_brl"`
-	FinalPriceBRL decimal.Decimal `json:"final_price_brl"`
-	Warnings      []string        `json:"warnings"`
-	Assumptions   []Assumption    `json:"assumptions"`
-	FXApplied     []FXApplied     `json:"fx_applied"`
-	InputsHash    string          `json:"inputs_hash"`
-	USDDisplay    *USDDisplay     `json:"usd_display,omitempty"`
+	EnvelopeVersion int             `json:"envelope_version,omitempty"`
+	Status          Status          `json:"status"`
+	Reasons         []Reason        `json:"reasons"`
+	Lines           []Line          `json:"lines"`
+	Alternatives    []Line          `json:"alternatives"`
+	Groups          []GroupTotal    `json:"groups"`
+	TotalCostUSD    decimal.Decimal `json:"total_cost_usd"`
+	FinalPriceUSD   decimal.Decimal `json:"final_price_usd"`
+	TotalCostBRL    decimal.Decimal `json:"total_cost_brl"`
+	FinalPriceBRL   decimal.Decimal `json:"final_price_brl"`
+	Warnings        []string        `json:"warnings"`
+	Assumptions     []Assumption    `json:"assumptions"`
+	FXApplied       []FXApplied     `json:"fx_applied"`
+	InputsHash      string          `json:"inputs_hash"`
+	USDDisplay      *USDDisplay     `json:"usd_display,omitempty"`
 }
 
-// Line is one auditable quote line: its payload group, source pin,
-// original currency amount and sell — both rounded to the currency's
-// minor unit, like the BRL cost and sell — the FX rate actually
-// applied, and machine flags (spec §2).
+// Line is one auditable quote line. In v2 Currency and OriginalAmount
+// are provenance only: Currency is the source currency and
+// OriginalAmount the unconverted source-currency net. CostUSD/SellUSD
+// are authoritative cent-rounded amounts; CostBRL/SellBRL are derived
+// transition values. FXRateUsed remains the legacy BRL-per-source-unit
+// provenance rate (carrier spread included in its numerator when
+// applicable) and must never be used to recompute canonical USD.
 type Line struct {
 	Category         Category        `json:"category"`
 	Group            PayloadGroup    `json:"group"`
@@ -44,17 +50,21 @@ type Line struct {
 	CarrierOfferID   *uuid.UUID      `json:"carrier_offer_id,omitempty"`
 	Currency         string          `json:"currency"`
 	OriginalAmount   decimal.Decimal `json:"original_amount"`
-	SellOriginal     decimal.Decimal `json:"sell_original"`
-	FXRateUsed       decimal.Decimal `json:"fx_rate_used"`
+	CostUSD          decimal.Decimal `json:"cost_usd"`
+	SellUSD          decimal.Decimal `json:"sell_usd"`
 	CostBRL          decimal.Decimal `json:"cost_brl"`
 	SellBRL          decimal.Decimal `json:"sell_brl"`
-	Flags            []string        `json:"flags"`
+	// SellOriginal is v1-only reader state. It has no meaning in v2 and
+	// is omitted from v2 wire output; the field remains so historical
+	// envelopes can decode without reinterpretation.
+	SellOriginal decimal.Decimal `json:"sell_original"`
+	FXRateUsed   decimal.Decimal `json:"fx_rate_used"`
+	Flags        []string        `json:"flags"`
 }
 
-// GroupTotal is one (payload group, currency) customer-facing total:
-// the summed original-currency cost and sell over the emitted lines —
-// never over alternatives (RFC-001 §5: the customer sees grouped
-// per-currency totals, never a single BRL figure).
+// GroupTotal is one canonical commercial payload-group total in USD.
+// Cost and Sell sum the group's payable canonical line amounts;
+// alternatives never contribute. Empty payload groups are omitted.
 type GroupTotal struct {
 	Group    PayloadGroup    `json:"group"`
 	Currency string          `json:"currency"`
@@ -62,9 +72,11 @@ type GroupTotal struct {
 	Sell     decimal.Decimal `json:"sell"`
 }
 
-// FXApplied is one applied exchange rate (spec §6): the pinned base
-// rate plus the org spread actually used, deduped and sorted by
-// (source, currency, date) — maps to fx_rates_applied_json.
+// FXApplied is one pinned PTAX row required by the version. Spread is
+// zero for non-carrier and denominator uses; the same row may appear a
+// second time with the organization spread because carrier numerators
+// use that multiplier. CARRIER/CUSTOMS entries are valid only when a
+// historical v1 envelope is decoded.
 type FXApplied struct {
 	Source   string          `json:"source"`
 	Currency string          `json:"currency"`
@@ -73,20 +85,21 @@ type FXApplied struct {
 	Spread   decimal.Decimal `json:"spread"`
 }
 
-// NegativeMargin reports whether the quote sells below cost on the internal
-// BRL-normalized totals — the margin basis per RFC-001 section 5's currency
-// decision: BRL stays internal-only for the margin check and the audit even
-// though customer-facing output groups by original currency. Negative
-// margin is a hard block (spec 2026-11-11 S3b): approve (P5) and send (S5)
-// must both refuse when this is true — defense in depth, so the signal
-// lives on the output both endpoints read.
+// NegativeMargin reports whether the quote sells below cost. Envelope
+// v2 compares the canonical USD totals (spec 2026-12-01 D4); a decoded
+// v1 envelope keeps its historical BRL comparison for reproduce-only
+// reads. Negative margin remains a hard block at approve and send.
 func (o Output) NegativeMargin() bool {
+	if o.EnvelopeVersion == EnvelopeVersion2 {
+		return o.FinalPriceUSD.LessThan(o.TotalCostUSD)
+	}
 	return o.FinalPriceBRL.LessThan(o.TotalCostBRL)
 }
 
 // CanonicalJSON marshals the output deterministically: struct field
 // order plus pre-sorted slices make the bytes stable, which is what the
-// determinism test compares (spec §10).
+// determinism test compares (spec §10). v2 wire output omits the
+// v1-only sell_original member while keeping it decodable for history.
 //
 // Example:
 //

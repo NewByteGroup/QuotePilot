@@ -46,7 +46,7 @@ func expiredOfferInput() Input {
 		tariffRow(testUUID5, testUUID2, "HAPAG", ChargeSurcharge, "BAF", "USD", "120.0000"),
 		tariffRow(testUUID6, testUUID2, "AGENT", ChargeCustoms, "CUSTOMS_CLEARANCE", "BRL", "450.0000"),
 	}
-	in.Snapshots = []FeeBand{band("BRSSZ", "100000", "200000", 5, "1400.0000")}
+	in.Snapshots = []FeeBand{band("BRSSZ", "0", "100000", 5, "1400.0000")}
 	return in
 }
 
@@ -125,7 +125,7 @@ func TestPrice_MissingTerminalBand(t *testing.T) {
 // no-match.
 func TestPrice_BandMatchedButFXMissingIsNotBandGap(t *testing.T) {
 	in := fobTariffInput("950.0000")
-	b := band("BRSSZ", "100000", "200000", 5, "1400.0000")
+	b := band("BRSSZ", "0", "100000", 5, "1400.0000")
 	b.Currency = "EUR" // no EUR rate supplied
 	in.Snapshots = []FeeBand{b}
 	out := mustPrice(t, in)
@@ -140,33 +140,38 @@ func TestPrice_BandMatchedButFXMissingIsNotBandGap(t *testing.T) {
 	}
 }
 
-// A stale customs rate still applies (spec §6) but warns — no line can
-// carry STALE_FX for the CIF base conversion.
-func TestPrice_StaleCustomsFXWarns(t *testing.T) {
+// CARRIER/CUSTOMS rows are v1 history. A v2 quote needs only canonical
+// PTAX pins and completes without emitting the retired customs-rate
+// assumption or warning.
+func TestPrice_CustomsRowsIgnoredInV2(t *testing.T) {
 	in := fobTariffInput("950.0000")
 	in.FXRates = []FXRate{
-		{Source: FXSourceCarrier, Currency: "USD", Date: testQuoteDate, Rate: d("5.400000")},
 		{Source: FXSourcePTAX, Currency: "USD", Date: testPrevBD, Rate: d("5.300000")},
-		{Source: FXSourceCustoms, Currency: "USD", Date: day(2026, 11, 4), Rate: d("5.350000")}, // stale
+		{Source: FXSourceCustoms, Currency: "USD", Date: day(2026, 11, 4), Rate: d("5.350000")},
 	}
 	out := mustComplete(t, in)
-	if !slices.Contains(out.Warnings, "CUSTOMS_FX_STALE") {
-		t.Fatalf("stale customs rate must warn CUSTOMS_FX_STALE: %v", out.Warnings)
+	if slices.Contains(out.Warnings, "CUSTOMS_FX_STALE") || hasAssumption(out, AssumptionCustomsRateUnconfirmed) {
+		t.Fatalf("CUSTOMS rows must not participate in v2: warnings=%v assumptions=%v", out.Warnings, out.Assumptions)
+	}
+	for _, pin := range out.FXApplied {
+		if pin.Source != FXSourcePTAX {
+			t.Fatalf("v2 pins must be PTAX-only: %+v", out.FXApplied)
+		}
 	}
 }
 
-func TestPrice_MissingCustomsFX(t *testing.T) {
+// A missing CIF component currency is now the generic canonical FX gap;
+// there is no CUSTOMS-specific substitute or reason in v2.
+func TestPrice_MissingCIFCurrencyUsesMissingFX(t *testing.T) {
 	in := fobTariffInput("950.0000")
-	in.FXRates = []FXRate{
-		{Source: FXSourceCarrier, Currency: "USD", Date: testQuoteDate, Rate: d("5.400000")},
-		{Source: FXSourcePTAX, Currency: "USD", Date: testPrevBD, Rate: d("5.300000")},
-	} // no CUSTOMS rate
+	in.CargoCurrency = "EUR"
+	in.FXRates = []FXRate{{Source: FXSourcePTAX, Currency: "USD", Date: testPrevBD, Rate: d("5.300000")}}
 	out := mustPrice(t, in)
-	if !hasReason(out, ReasonMissingCustomsFX) {
-		t.Fatalf("MISSING_CUSTOMS_FX expected: %v", out.Reasons)
+	if !hasReason(out, reasonMissingFX("EUR")) {
+		t.Fatalf("MISSING_FX:EUR expected: %v", out.Reasons)
 	}
-	if hasReason(out, ReasonMissingTerminalBand) {
-		t.Fatal("the FX gap, not the band, is the reason here")
+	if hasReason(out, ReasonMissingCustomsFX) {
+		t.Fatalf("MISSING_CUSTOMS_FX is v1-only: %v", out.Reasons)
 	}
 }
 
@@ -198,7 +203,7 @@ func dapInput() Input {
 	in.Tariffs = []TariffCandidate{
 		tariffRow(testUUID6, testUUID2, "AGENT", ChargeCustoms, "CUSTOMS_CLEARANCE", "BRL", "450.0000"),
 	}
-	in.Snapshots = []FeeBand{band("BRSSZ", "100000", "200000", 5, "1400.0000")}
+	in.Snapshots = []FeeBand{band("BRSSZ", "0", "100000", 5, "1400.0000")}
 	return in
 }
 
@@ -240,7 +245,7 @@ func fcaPreCarriageInput() Input {
 		tariffRow(testUUID5, testUUID2, "HAPAG", ChargeSurcharge, "BAF", "USD", "120.0000"),
 		tariffRow(testUUID6, testUUID2, "AGENT", ChargeCustoms, "CUSTOMS_CLEARANCE", "BRL", "450.0000"),
 	}
-	in.Snapshots = []FeeBand{band("BRSSZ", "100000", "200000", 5, "1400.0000")}
+	in.Snapshots = []FeeBand{band("BRSSZ", "0", "100000", 5, "1400.0000")}
 	return in
 }
 
@@ -285,8 +290,8 @@ func TestPrice_StaleFXEndToEnd(t *testing.T) {
 	}
 	out := mustPrice(t, in)
 	freight := findLine(out.Lines, CategoryIntlFreight, "OCEAN_FREIGHT")
-	if !hasFlag(t, freight, FlagStaleFX) || !hasFlag(t, freight, FlagFXFallback) {
-		t.Fatalf("stale PTAX fallback must flag STALE_FX+FX_FALLBACK: %+v", freight.Flags)
+	if !hasFlag(t, freight, FlagStaleFX) || hasFlag(t, freight, FlagFXFallback) {
+		t.Fatalf("stale canonical PTAX must flag only STALE_FX: %+v", freight.Flags)
 	}
 }
 
@@ -353,7 +358,7 @@ func strictCoverageInput() Input {
 		tariffRow(testUUID5, testUUID2, "HAPAG", ChargeSurcharge, "BAF", "USD", "120.0000"),
 		tariffRow(testUUID6, testUUID2, "AGENT", ChargeCustoms, "CUSTOMS_CLEARANCE", "BRL", "450.0000"),
 	}
-	in.Snapshots = []FeeBand{band("BRSSZ", "100000", "200000", 5, "1400.0000")}
+	in.Snapshots = []FeeBand{band("BRSSZ", "0", "100000", 5, "1400.0000")}
 	return in
 }
 
@@ -422,8 +427,11 @@ func TestPrice_EmptySurchargePoolIsNotAGap(t *testing.T) {
 }
 
 // A zero min-markup floor can never bind, so it must not resolve USD:
-// an all-BRL FCL quote completes with no FX rates at all (PR15).
-func TestPrice_ZeroMinMarkupFloorNeedsNoUSDRate(t *testing.T) {
+// Even a zero min-markup floor does not remove the v2 denominator
+// requirement: any payable line needs the pinned PTAX USD rate so the
+// transitional BRL amounts are honest. The floor itself has no
+// additional conversion leg.
+func TestPrice_USDDenominatorRequiredEvenWithZeroFloor(t *testing.T) {
 	in := fobFCLInput()
 	in.CargoCurrency = "BRL"
 	in.MinMarkupUSD = dp("0.00")
@@ -433,10 +441,8 @@ func TestPrice_ZeroMinMarkupFloorNeedsNoUSDRate(t *testing.T) {
 		tariffRow(testUUID6, testUUID2, "AGENT", ChargeCustoms, "CUSTOMS_CLEARANCE", "BRL", "450.0000"),
 	}
 	in.Snapshots = []FeeBand{band("BRSSZ", "0", "30000", 5, "1400.0000")}
-	out := mustComplete(t, in)
-	if hasReason(out, reasonMissingFX("USD")) {
-		t.Fatal("a zero floor must not resolve USD")
+	out := mustPrice(t, in)
+	if out.Status != StatusIncomplete || !hasReason(out, reasonMissingFX("USD")) {
+		t.Fatalf("missing denominator must park MISSING_FX:USD: %+v", out)
 	}
-	freight := requireLine(t, out.Lines, CategoryIntlFreight, "OCEAN_FREIGHT")
-	requireMoneyEq(t, "sell", freight.SellBRL, d("2185.00")) // 1900 x 1.15
 }
