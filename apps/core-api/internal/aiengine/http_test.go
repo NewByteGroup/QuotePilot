@@ -234,12 +234,6 @@ func TestUnconfiguredClient(t *testing.T) {
 	assert.False(t, aiengine.IsTransient(err))
 }
 
-func renderRequestForTest() aiengine.RenderRequest {
-	return aiengine.RenderRequest{Quote: aiengine.RenderQuoteData{
-		PricingEnvelopeVersion: aiengine.RenderEnvelopeVersion1,
-	}}
-}
-
 // TestHTTPRenderQuote: the S4 wire shape — correlation_id plus the
 // quote/branding/org blocks, auth header, no organization_id (rule 2) —
 // and the response decoded to bytes only after the %PDF check passes.
@@ -247,12 +241,10 @@ func TestHTTPRenderQuote(t *testing.T) {
 	srv := newFakeEngine(t, 200, nil)
 	srv.rawResp = `{"pdf_b64":"JVBERi0xLjcK","email_html":"<p>hi</p>"}`
 	c := newClient(srv)
-	sell := decimal.RequireFromString("1033.03")
 	res, err := c.RenderQuote(context.Background(), aiengine.RenderRequest{
 		CorrelationID: uuid.New(),
 		Quote: aiengine.RenderQuoteData{
-			PricingEnvelopeVersion: aiengine.RenderEnvelopeVersion1,
-			QuoteNumber:            "ACME-2026-0042", Version: 1, QuoteDate: "2026-03-15",
+			QuoteNumber: "ACME-2026-0042", Version: 1, QuoteDate: "2026-03-15",
 			Modal: "FCL", Direction: "IMPORT", Incoterm: "FOB",
 			OriginLOCODE: "CNSHA", DestLOCODE: "BRSSZ", EquipmentOrUnit: "40HC",
 			Lines:       []aiengine.RenderLine{{Category: "INTL_FREIGHT"}},
@@ -260,10 +252,10 @@ func TestHTTPRenderQuote(t *testing.T) {
 			Assumptions: []string{},
 			CommercialGroups: []aiengine.RenderCommercialGroup{{
 				Group: "INTERNATIONAL_FREIGHT", Currency: "USD",
-				SellOriginal: &sell,
+				SellOriginal: decimal.RequireFromString("1033.03"),
 				Lines: []aiengine.RenderCommercialLine{{
 					Description:  "Ocean freight",
-					SellOriginal: &sell,
+					SellOriginal: decimal.RequireFromString("1033.03"),
 				}},
 			}},
 		},
@@ -279,7 +271,6 @@ func TestHTTPRenderQuote(t *testing.T) {
 	assert.False(t, hasOrg, "organization_id never crosses the wire (rule 2)")
 	quote, _ := srv.lastBody["quote"].(map[string]any)
 	require.NotNil(t, quote)
-	assert.EqualValues(t, 1, quote["pricing_envelope_version"])
 	assert.Equal(t, "ACME-2026-0042", quote["quote_number"])
 	assert.Equal(t, "IMPORT", quote["direction"])
 	// commercial_groups carry pinned sell amounts — Go decimal marshals
@@ -299,45 +290,6 @@ func TestHTTPRenderQuote(t *testing.T) {
 	assert.Equal(t, "ops@acme.test", org["reply_to"])
 }
 
-// TestHTTPRenderQuoteV2Wire: the USD-canonical wire carries sell_amount
-// and total_usd only; even if caller memory still has legacy collections,
-// marshaling a v2 quote cannot leak internal pricing fields.
-func TestHTTPRenderQuoteV2Wire(t *testing.T) {
-	srv := newFakeEngine(t, 200, nil)
-	srv.rawResp = `{"pdf_b64":"JVBERi0xLjcK"}`
-	sell := decimal.RequireFromString("1150.00")
-	total := decimal.RequireFromString("1600.00")
-	_, err := newClient(srv).RenderQuote(context.Background(), aiengine.RenderRequest{
-		CorrelationID: uuid.New(),
-		Quote: aiengine.RenderQuoteData{
-			PricingEnvelopeVersion: aiengine.RenderEnvelopeVersion2,
-			QuoteNumber:            "ACME-2026-0043", Version: 2,
-			Modal: "FCL", Direction: "IMPORT", Incoterm: "FOB",
-			OriginLOCODE: "CNSHA", DestLOCODE: "BRSSZ",
-			Lines:    []aiengine.RenderLine{{Category: "INTL_FREIGHT"}},
-			Warnings: []string{"internal"}, TotalUSD: total,
-			CommercialGroups: []aiengine.RenderCommercialGroup{{
-				Group: "INTERNATIONAL_FREIGHT", Currency: "USD", SellAmount: &sell,
-				Lines: []aiengine.RenderCommercialLine{{Description: "Ocean freight", SellAmount: &sell}},
-			}},
-		},
-		Branding: json.RawMessage(`{}`),
-		Org:      aiengine.RenderOrg{Name: "Acme", FromName: "Acme Ops", ReplyTo: "ops@acme.test"},
-	})
-	require.NoError(t, err)
-	quote, _ := srv.lastBody["quote"].(map[string]any)
-	require.NotNil(t, quote)
-	assert.EqualValues(t, 2, quote["pricing_envelope_version"])
-	assert.Equal(t, "1600.00", quote["total_usd"])
-	for _, key := range []string{"lines", "total_brl", "overall_confidence", "warnings", "assumptions"} {
-		assert.NotContains(t, quote, key)
-	}
-	assert.Equal(t, []any{map[string]any{
-		"group": "INTERNATIONAL_FREIGHT", "currency": "USD", "sell_amount": "1150.00",
-		"lines": []any{map[string]any{"description": "Ocean freight", "sell_amount": "1150.00"}},
-	}}, quote["commercial_groups"])
-}
-
 // TestHTTPRenderQuotePayloadValidated: the adapter's rule-6 check —
 // pdf_b64 that fails base64, magic or the size bound is a contract
 // violation, never a stored artifact.
@@ -355,7 +307,7 @@ func TestHTTPRenderQuotePayloadValidated(t *testing.T) {
 		srv := newFakeEngine(t, 200, nil)
 		srv.rawResp = raw
 		c := newClient(srv)
-		_, err := c.RenderQuote(context.Background(), renderRequestForTest())
+		_, err := c.RenderQuote(context.Background(), aiengine.RenderRequest{})
 		require.Error(t, err, name)
 		assert.True(t, aiengine.IsContractViolation(err), "%s must be a contract violation", name)
 		assert.False(t, aiengine.IsTransient(err), "%s must not be retried", name)
@@ -369,7 +321,7 @@ func TestHTTPRenderQuotePayloadValidated(t *testing.T) {
 func TestHTTPRenderQuoteRetriesMissingRouteOnly(t *testing.T) {
 	srv := newFakeEngine(t, 404, map[string]any{"error": "not found"})
 	c := newClient(srv)
-	_, err := c.RenderQuote(context.Background(), renderRequestForTest())
+	_, err := c.RenderQuote(context.Background(), aiengine.RenderRequest{})
 	require.Error(t, err)
 	var ee *aiengine.EngineError
 	require.ErrorAs(t, err, &ee)
@@ -379,7 +331,7 @@ func TestHTTPRenderQuoteRetriesMissingRouteOnly(t *testing.T) {
 
 	srv = newFakeEngine(t, 422, map[string]any{"error": "invalid"})
 	c = newClient(srv)
-	_, err = c.RenderQuote(context.Background(), renderRequestForTest())
+	_, err = c.RenderQuote(context.Background(), aiengine.RenderRequest{})
 	require.Error(t, err)
 	assert.False(t, aiengine.IsTransient(err), "a real 422 refusal is not transient")
 
@@ -397,14 +349,14 @@ func TestHTTPRenderQuoteRetriesMissingRouteOnly(t *testing.T) {
 func TestHTTPRenderQuoteErrors(t *testing.T) {
 	srv := newFakeEngine(t, 503, map[string]any{"error": "x"})
 	c := newClient(srv)
-	_, err := c.RenderQuote(context.Background(), renderRequestForTest())
+	_, err := c.RenderQuote(context.Background(), aiengine.RenderRequest{})
 	require.Error(t, err)
 	assert.True(t, aiengine.IsTransient(err))
 
 	srv = newFakeEngine(t, 200, nil)
 	srv.rawResp = `not json`
 	c = newClient(srv)
-	_, err = c.RenderQuote(context.Background(), renderRequestForTest())
+	_, err = c.RenderQuote(context.Background(), aiengine.RenderRequest{})
 	require.Error(t, err)
 	assert.True(t, aiengine.IsContractViolation(err))
 

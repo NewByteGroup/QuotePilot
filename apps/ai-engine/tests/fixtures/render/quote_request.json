@@ -1,7 +1,6 @@
 {
   "correlation_id": "7b6d2c41-3f8e-4c5a-9d1b-2e4f6a8c0e1d",
   "quote": {
-    "pricing_envelope_version": 1,
     "quote_number": "ACME-2026-0042",
     "version": 1,
     "quote_date": "2026-03-15",

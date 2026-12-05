@@ -42,15 +42,14 @@ type renderFixture struct {
 
 // renderOpts steers the columns the stage's no-op checks read.
 type renderOpts struct {
-	quoteStatus   string // defaults DRAFT
-	pdfKey        string // pre-set pdf_storage_key; empty leaves NULL
-	payload       []byte // extracted_payload_json; defaults to a valid FCL doc
-	branding      []byte // organizations.branding_json; defaults {}
-	lines         int    // line-item rows to plant; defaults 2
-	noLines       bool   // plant zero line items (the drift fixture)
-	pricingJSON   []byte // pricing_result_json; defaults to a COMPLETE output
-	finalPrice    string // quotes.final_price_brl; defaults 115.00
-	finalPriceUSD string // quotes.final_price_usd; empty leaves NULL (v1 shape)
+	quoteStatus string // defaults DRAFT
+	pdfKey      string // pre-set pdf_storage_key; empty leaves NULL
+	payload     []byte // extracted_payload_json; defaults to a valid FCL doc
+	branding    []byte // organizations.branding_json; defaults {}
+	lines       int    // line-item rows to plant; defaults 2
+	noLines     bool   // plant zero line items (the drift fixture)
+	pricingJSON []byte // pricing_result_json; defaults to a COMPLETE output
+	finalPrice  string // quotes.final_price_brl; defaults 115.00
 }
 
 // validExtractionDoc is the minimal extraction payload the shipment
@@ -122,24 +121,20 @@ func seedRender(t *testing.T, db *tenantdb.DB, o renderOpts) renderFixture {
 		if o.pdfKey != "" {
 			pdfArg = &o.pdfKey
 		}
-		var finalUSD *string
-		if o.finalPriceUSD != "" {
-			finalUSD = &o.finalPriceUSD
-		}
 		// The quote and its lines always land DRAFT first — the rule-9
 		// triggers refuse line INSERTs on a non-DRAFT parent; a status
 		// UPDATE afterwards is the only way to stage a retired version.
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO app.quotes
 				(organization_id, rfq_id, quote_number, version, status, quote_date,
-				 total_cost_brl, target_margin, final_price_brl, final_price_usd,
-				 overall_confidence, pricing_result_json, pdf_storage_key)
-			VALUES ($1, $2, $3, $4, 'DRAFT', $5, 100.00, 0.1500, $6, $7,
-			        0.9000, $8, $9)
+				 total_cost_brl, target_margin, final_price_brl, overall_confidence,
+				 pricing_result_json, pdf_storage_key)
+			VALUES ($1, $2, $3, $4, 'DRAFT', $5, 100.00, 0.1500, $6,
+			        0.9000, $7, $8)
 			RETURNING id`,
 			f.org, f.rfq, f.number, f.version,
 			time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC), o.finalPrice,
-			finalUSD, o.pricingJSON, pdfArg).Scan(&f.quote); err != nil {
+			o.pricingJSON, pdfArg).Scan(&f.quote); err != nil {
 			return err
 		}
 		for i := 0; i < o.lines; i++ {
