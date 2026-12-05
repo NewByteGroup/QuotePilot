@@ -39,7 +39,13 @@ export function minutesUntil(iso: string, now: Date): number {
 export function formatDuration(totalMinutes: number): string {
   const hours = Math.floor(totalMinutes / 60)
   const minutes = totalMinutes % 60
+  if (hours > 0 && minutes === 0) return `${hours}h`
   return `${hours}h ${String(minutes).padStart(2, '0')}m`
+}
+
+export function formatMeanMinutes(totalMinutes: number): string {
+  if (totalMinutes < 60) return `${totalMinutes} min`
+  return formatDuration(totalMinutes)
 }
 
 function startOfDay(date: Date): number {
