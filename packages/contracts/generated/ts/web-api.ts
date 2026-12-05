@@ -715,6 +715,7 @@ export interface components {
             customized: boolean;
         };
         PricingAutomation: {
+            /** @description Automation key; v1 exposes only auto_approve_high_confidence. */
             key: string;
             label: string;
             enabled: boolean;
@@ -723,13 +724,14 @@ export interface components {
             targetMarginPercent: components["schemas"]["DecimalPercent"];
             fxSpreadPercent: components["schemas"]["DecimalPercent"];
             dispatchFee: components["schemas"]["Money"];
-            marginFloorPercent: components["schemas"]["DecimalPercent"];
+            /** @description Absolute USD floor per FCL container (RFC-001 section 9). */
+            minMarkupUsd: components["schemas"]["Money"];
             routeMargins: components["schemas"]["RouteMargin"][];
             automations: components["schemas"]["PricingAutomation"][];
         };
         NewRouteMargin: {
             route: components["schemas"]["Route"];
-            /** @description Null applies the global margin floor. */
+            /** @description Null inherits the route default margin; a value overrides it for this lane. */
             marginPercent: (string & components["schemas"]["DecimalPercent"]) | null;
         };
         AddRouteMarginsRequest: {
@@ -768,6 +770,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description v1 slug convention — a slug containing ptax is fx_reference; otherwise a slug containing fx is fx; every other slug is public_tariff. */
             kind: components["schemas"]["ConnectorKind"];
             healthPercent: number;
             latencyMs: number;

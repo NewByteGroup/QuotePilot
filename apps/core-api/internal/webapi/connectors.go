@@ -130,11 +130,12 @@ func mapConnectorCards(rows []connectorRow) []authapi.Connector {
 	return cards
 }
 
-// connectorKind derives the card's source kind from the registry slug —
-// the table stores no category column: a `ptax` slug is the Banco Central
-// reference feed (fx_reference), an `fx` slug is a carrier daily-rate
-// feed (fx), and everything else is a public tariff — v1's only emitted
-// rates kind is terminal_storage_bands (connector_output contract).
+// connectorKind implements the source-kind truth Pedro+Marcelo ratified
+// for v1 on 2025-12-01: the registry stores no category column, so the
+// slug convention is normative. A `ptax` slug is the Banco Central
+// reference feed (fx_reference); otherwise an `fx` slug is a carrier
+// daily-rate feed (fx); everything else is a public tariff — v1's only
+// emitted rates kind is terminal_storage_bands (connector_output contract).
 func connectorKind(slug string) authapi.ConnectorKind {
 	switch {
 	case strings.Contains(slug, "ptax"):

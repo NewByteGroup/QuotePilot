@@ -12,10 +12,10 @@ package webapi
 // scopes the Layer B preference join — the Layer C tables themselves
 // carry no RLS at all.
 //
-// Fields the domain cannot express 1:1 — connector kind from the
-// registry slug, queue states, mid-flight event timestamps, session
-// numbers — follow the derivations documented in
-// docs/plans/web-settings-api-decisions-overviews.md.
+// Connector kind follows the slug convention ratified as the v1 truth;
+// the fields the domain still cannot express 1:1 — queue states,
+// mid-flight event timestamps, session numbers — follow the derivations
+// documented in docs/plans/web-settings-api-decisions-overviews.md.
 
 import (
 	"context"
