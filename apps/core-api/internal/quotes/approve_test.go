@@ -130,14 +130,26 @@ func seedRfq(t *testing.T, db *tenantdb.DB, org uuid.UUID) uuid.UUID {
 	return id
 }
 
-// pricingJSON marshals the engine output the worker persisted — cost and
-// sell steer NegativeMargin().
-func pricingJSON(t *testing.T, costBRL, sellBRL int64) []byte {
+// pricingJSON marshals a minimal envelope-v2 output — the canonical USD
+// totals steer NegativeMargin(). The matching BRL pair is present because
+// v2 dual-writes provenance, not because the gate may read it.
+func pricingJSON(t *testing.T, costUSD, sellUSD int64) []byte {
+	t.Helper()
+	return pricingJSONAmounts(t, costUSD, sellUSD, costUSD, sellUSD)
+}
+
+// pricingJSONAmounts lets refusal tests deliberately make BRL disagree
+// with canonical USD: a green BRL legacy number must never reopen a
+// negative USD margin.
+func pricingJSONAmounts(t *testing.T, costUSD, sellUSD, costBRL, sellBRL int64) []byte {
 	t.Helper()
 	raw, err := json.Marshal(pricing.Output{
-		Status:        pricing.StatusComplete,
-		TotalCostBRL:  decimal.NewFromInt(costBRL),
-		FinalPriceBRL: decimal.NewFromInt(sellBRL),
+		EnvelopeVersion: pricing.EnvelopeVersion2,
+		Status:          pricing.StatusComplete,
+		TotalCostUSD:    decimal.NewFromInt(costUSD),
+		FinalPriceUSD:   decimal.NewFromInt(sellUSD),
+		TotalCostBRL:    decimal.NewFromInt(costBRL),
+		FinalPriceBRL:   decimal.NewFromInt(sellBRL),
 	})
 	require.NoError(t, err)
 	return raw
@@ -147,19 +159,31 @@ func pricingJSON(t *testing.T, costBRL, sellBRL int64) []byte {
 // unique quote_number; status, the pricing blob and the render key are
 // the levers each refusal path pulls — "" pdfKey leaves the version
 // unrendered (issue #121's quote_not_rendered gate).
-func seedQuote(t *testing.T, db *tenantdb.DB, org, rfq uuid.UUID, status string, pricing []byte, pdfKey string) uuid.UUID {
+func seedQuote(t *testing.T, db *tenantdb.DB, org, rfq uuid.UUID, status string, pricingBlob []byte, pdfKey string) uuid.UUID {
 	t.Helper()
+	var out pricing.Output
+	require.NoError(t, json.Unmarshal(pricingBlob, &out), "seed blobs are valid engine outputs")
 	var id uuid.UUID
 	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 			INSERT INTO app.quotes
 				(organization_id, rfq_id, quote_number, version, status,
-				 total_cost_brl, target_margin, final_price_brl,
+				 total_cost_brl, total_cost_usd, target_margin, final_price_brl, final_price_usd,
 				 overall_confidence, pricing_result_json, pdf_storage_key)
-			VALUES ($1, $2, $3, 1, $4::app.quote_status, 100.00, 0.1500, 115.00, 0.9000, $5, NULLIF($6, ''))
-			RETURNING id`, org, rfq, "Q-"+uuid.NewString()[:8], status, pricing, pdfKey).Scan(&id)
+			VALUES ($1, $2, $3, 1, $4::app.quote_status, $5, $6, 0.1500, $7, $8, 0.9000, $9, NULLIF($10, ''))
+			RETURNING id`, org, rfq, "Q-"+uuid.NewString()[:8], status,
+			out.TotalCostBRL, envelopeDecimal(out.EnvelopeVersion, out.TotalCostUSD), out.FinalPriceBRL, envelopeDecimal(out.EnvelopeVersion, out.FinalPriceUSD), pricingBlob, pdfKey).Scan(&id)
 	}))
 	return id
+}
+
+// envelopeDecimal writes USD columns only for v2 envelopes. That keeps
+// legitimate zero totals intact while v1-shaped test blobs stay NULL.
+func envelopeDecimal(version int, d decimal.Decimal) any {
+	if version != pricing.EnvelopeVersion2 {
+		return nil
+	}
+	return d
 }
 
 // renderedKey is the pdf_storage_key an approvable version carries.
@@ -253,6 +277,13 @@ func TestApproveHappyPath(t *testing.T) {
 	assert.Equal(t, authapi.DRAFT, body.Status, "approval leaves the version DRAFT — the send worker flips it")
 	assert.Equal(t, user.String(), body.ApprovedByUserID)
 	assert.False(t, body.ApprovedAt.IsZero())
+	require.NotNil(t, body.TotalCostUsd)
+	require.NotNil(t, body.FinalPriceUsd)
+	require.NotNil(t, body.MarginUsd)
+	assert.Equal(t, "100.00", body.TotalCostUsd.Amount)
+	assert.Equal(t, "115.00", body.FinalPriceUsd.Amount)
+	assert.Equal(t, "15.00", body.MarginUsd.Amount)
+	assert.Equal(t, "USD", body.MarginUsd.Currency)
 
 	q := loadQuote(t, db, org, quote)
 	assert.Equal(t, "DRAFT", q.Status)
@@ -353,7 +384,10 @@ func TestApproveNegativeMarginRefused(t *testing.T) {
 	seedMembership(t, org, user, platform.RolePricingAnalyst)
 	// "" pdf_key on purpose: the margin refusal still fires first — the
 	// spec's refusal order puts negative_margin ahead of quote_not_rendered.
-	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSON(t, 100, 90), "")
+	// Canonical USD is negative while the legacy BRL pair is positive.
+	// This fixture is deliberately inconsistent as a probe: v2 must never
+	// let transition provenance override the USD margin gate.
+	quote := seedQuote(t, db, org, seedRfq(t, db, org), "DRAFT", pricingJSONAmounts(t, 100, 90, 100, 500), "")
 
 	rec := rig.postApprove(t, user, org, quote)
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())

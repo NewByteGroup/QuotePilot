@@ -53,7 +53,7 @@ func seedCarrierBasisRFQ(t *testing.T, db *tenantdb.DB, org uuid.UUID) uuid.UUID
 	seedFOBRoute(t, db, org, dest)
 	migrator := testenv.MigratorPool(t)
 	conn, _ := seedConnector(t, migrator, "HEALTHY")
-	seedSnapshot(t, migrator, conn, bandDoc(dest, "100000.00", "200000.00", "", "", 5, "1400.0000", "BRL"), "2026-03-09T00:00:00Z")
+	seedSnapshot(t, migrator, conn, bandDoc(dest, "20000.00", "40000.00", "", "", 5, "1400.0000", "BRL"), "2026-03-09T00:00:00Z")
 	return rfq
 }
 

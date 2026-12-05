@@ -614,21 +614,34 @@ func startJobs(ctx context.Context, db *tenantdb.DB, admin *tenantdb.DB, store *
 	rates := jobs.NewRfqRatesWorker(db, fetcher, time.Now)
 	river.AddWorker(workers, rates)
 	price := jobs.NewRfqPriceWorker(db, time.Now)
-	// Phase B's PTAX warm-up writes the platform-global fx_rates table,
-	// so it runs on the plain qp_app pool — outside every tenant tx and
-	// decoupled from the job's 5s budget (rfqprice_fx.go).
-	price.FX = fx.NewSyncer(db.Pool(), fx.NewFetcher())
+	// Phase B's pricing warm-up and the daily fx_ptax_sync share one
+	// production syncer: both write the platform-global fx_rates table on
+	// the plain qp_app pool — outside every tenant transaction.
+	fxSyncer := fx.NewSyncer(db.Pool(), fx.NewFetcher())
+	price.FX = fxSyncer
 	river.AddWorker(workers, price)
+	river.AddWorker(workers, jobs.NewFXPTAXSyncWorker(fxSyncer, time.Now))
 	river.AddWorker(workers, jobs.NewRfqRenderWorker(db, engine, storage))
 	river.AddWorker(workers, jobs.NewQuoteSendWorker(db, sender, storage, outboundFrom))
 	// The connector pipeline reads the Layer C registry on qp_app and
 	// writes it on qp_admin — one catalog over the app pool serves both
 	// workers; the write seam takes the admin pool.
 	var sched *jobs.ConnectorScheduleWorker
+	ptaxSchedule, err := jobs.NewSaoPaulo0615Schedule()
+	if err != nil {
+		return nil, err
+	}
 	periodics := []*river.PeriodicJob{
 		river.NewPeriodicJob(river.PeriodicInterval(time.Hour), func() (river.JobArgs, *river.InsertOpts) {
 			return jobs.AuthMailSweepArgs{}, nil
 		}, nil),
+		// 06:15 America/Sao_Paulo, implemented as a River PeriodicSchedule
+		// rather than a new cron dependency. RunOnStart hedges deploys and
+		// long overnight gaps; empty args plus idempotent upserts make the
+		// extra insertion safe.
+		river.NewPeriodicJob(ptaxSchedule, func() (river.JobArgs, *river.InsertOpts) {
+			return jobs.FXPTAXSyncArgs{}, nil
+		}, &river.PeriodicJobOpts{RunOnStart: true}),
 	}
 	if admin != nil {
 		catalog := jobs.NewConnectorCatalog(db.Pool())

@@ -206,10 +206,10 @@ func (w *RfqPriceWorker) price(ctx context.Context, tx pgx.Tx, args PriceArgs, f
 		// Deterministic: cancel, never retry (spec §3).
 		return errors.New("jobs: rfq_price: extraction_confidence is NULL"), nil
 	}
-	out.USDDisplay, err = loadUSDDisplay(ctx, tx, in.PricedAt, out.Lines)
-	if err != nil {
-		return nil, err
-	}
+	// The transitional usd_display member is a straight read-through of
+	// canonical v2 totals and already-pinned PTAX rows. It is kept only so
+	// pre-v2 consumers remain coherent; no second conversion path is run.
+	out.USDDisplay = out.QuoteUSDDisplay()
 	return nil, w.commitQuote(ctx, tx, args, rfq, in, out)
 }
 
@@ -288,7 +288,7 @@ func (w *RfqPriceWorker) commitQuote(ctx context.Context, tx pgx.Tx, args PriceA
 	if err != nil {
 		return err
 	}
-	if err := insertQuoteLines(ctx, tx, args.OrganizationID, quoteID, out.Lines, rfq.Confidence.Decimal); err != nil {
+	if err := insertQuoteLines(ctx, tx, args.OrganizationID, quoteID, out.Lines, out.FXApplied, rfq.Confidence.Decimal); err != nil {
 		return fmt.Errorf("jobs: rfq_price: line items: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
@@ -308,11 +308,12 @@ func (w *RfqPriceWorker) commitQuote(ctx context.Context, tx pgx.Tx, args PriceA
 	return w.enqueueRender(ctx, tx, args, quoteID)
 }
 
-// insertQuote writes the DRAFT header and returns its id. cargo_cif_brl
-// carries the declared CIF base (goods + declared freight + declared
-// insurance at the pinned CUSTOMS rate — cargoCIFBRL); NULL when any
-// component or rate is missing, which is the only honest "not
-// computable" (never a partial sum).
+// insertQuote writes the DRAFT header and returns its id. The USD columns
+// are the canonical v2 amounts; the BRL columns are pinned provenance of
+// the same pricing decision, dual-written for v1 consumers until L4 cuts
+// reads over. cargo_cif_usd is the canonical declared CIF total and
+// cargo_cif_brl derives from it at the pinned unspread PTAX USD rate —
+// NULL means the base is not computable, never a partial sum.
 func (w *RfqPriceWorker) insertQuote(ctx context.Context, tx pgx.Tx, args PriceArgs, rfq priceRfq, in pricing.Input, out pricing.Output, number string, version int, pricingJSON []byte) (uuid.UUID, error) {
 	fxJSON, err := marshalSlice(out.FXApplied)
 	if err != nil {
@@ -322,22 +323,21 @@ func (w *RfqPriceWorker) insertQuote(ctx context.Context, tx pgx.Tx, args PriceA
 	if in.CarrierOffer != nil {
 		offerID = &in.CarrierOffer.ID
 	}
-	var cif decimal.NullDecimal
-	if v, ok := cargoCIFBRL(in); ok {
-		cif = decimal.NullDecimal{Decimal: v, Valid: true}
-	}
+	cif := cargoCIFColumns(in, out)
 	var id uuid.UUID
 	err = tx.QueryRow(ctx, `
 		INSERT INTO app.quotes
 			(organization_id, rfq_id, quote_number, version, status,
 			 quote_date, priced_at, inputs_hash, carrier_offer_id, cargo_cif_brl,
-			 total_cost_brl, target_margin, final_price_brl, fx_rates_applied_json,
+			 cargo_cif_usd, total_cost_brl, total_cost_usd, target_margin,
+			 final_price_brl, final_price_usd, fx_rates_applied_json,
 			 overall_confidence, pricing_result_json)
-		VALUES ($1,$2,$3,$4,'DRAFT',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+		VALUES ($1,$2,$3,$4,'DRAFT',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 		RETURNING id`,
 		args.OrganizationID, rfq.ID, number, version,
-		in.QuoteDate, in.PricedAt, out.InputsHash, offerID, cif,
-		out.TotalCostBRL, in.MarkupRate, out.FinalPriceBRL, fxJSON,
+		in.QuoteDate, in.PricedAt, out.InputsHash, offerID, cif.brl, cif.usd,
+		out.TotalCostBRL, out.TotalCostUSD, in.MarkupRate,
+		out.FinalPriceBRL, out.FinalPriceUSD, fxJSON,
 		rfq.Confidence.Decimal, pricingJSON).Scan(&id)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("jobs: rfq_price: insert quote: %w", err)
@@ -349,24 +349,29 @@ func (w *RfqPriceWorker) insertQuote(ctx context.Context, tx pgx.Tx, args PriceA
 // which live inside pricing_result_json instead. line_confidence carries
 // the quote's overall_confidence value: no per-line calibrated source
 // exists yet (flagged).
-func insertQuoteLines(ctx context.Context, tx pgx.Tx, org, quoteID uuid.UUID, lines []pricing.Line, confidence decimal.Decimal) error {
+func insertQuoteLines(ctx context.Context, tx pgx.Tx, org, quoteID uuid.UUID, lines []pricing.Line, applied []pricing.FXApplied, confidence decimal.Decimal) error {
 	for i, l := range lines {
 		flags, err := marshalSlice(l.Flags)
 		if err != nil {
 			return fmt.Errorf("flags on line %d: %w", i, err)
+		}
+		fxRate, err := persistedLineFXRate(l, applied)
+		if err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO app.quote_line_items
 				(organization_id, quote_id, sort_order, category, description,
 				 source_type, private_tariff_id, public_snapshot_id, carrier_offer_id,
 				 original_currency, original_amount, fx_rate_used,
-				 cost_amount_brl, sell_amount_brl, line_confidence, flags)
+				 cost_amount_brl, cost_amount_usd, sell_amount_brl, sell_amount_usd,
+				 line_confidence, flags)
 			VALUES ($1,$2,$3,$4::app.quote_line_category,$5,$6::app.line_source_type,
-			        $7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+			        $7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 			org, quoteID, i, string(l.Category), l.Description,
 			string(l.SourceType), l.PrivateTariffID, l.PublicSnapshotID, l.CarrierOfferID,
-			l.Currency, l.OriginalAmount, l.FXRateUsed,
-			l.CostBRL, l.SellBRL, confidence, flags); err != nil {
+			l.Currency, l.OriginalAmount, fxRate,
+			l.CostBRL, l.CostUSD, l.SellBRL, l.SellUSD, confidence, flags); err != nil {
 			return fmt.Errorf("insert line %d (%s): %w", i, l.ChargeCode, err)
 		}
 	}

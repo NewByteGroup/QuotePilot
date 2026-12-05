@@ -14,16 +14,13 @@ package jobs
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/shopspring/decimal"
 
-	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/fx"
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/pricing"
 )
 
@@ -153,80 +150,8 @@ func loadFXWindow(in pricing.Input) time.Time {
 	return anchor.AddDate(0, 0, -fxWindowDays)
 }
 
-// cargoCIFBRL computes the quote's declared CIF in BRL — goods value,
-// declared freight and declared insurance — each component converted at
-// the newest CUSTOMS rate at or before QuoteDate. This mirrors the
-// engine's own CIF base (spec §6: every CIF component converts with the
-// customs rate, and a zero-valued component is a known zero resolving no
-// rate), deliberately NOT the carrier path: the column would otherwise
-// disagree with the band-selection base the engine computed.
-//
-// ok is false — the column stays NULL — when any component is absent or
-// its rate unresolvable. Never fabricate: NULL means "not computable",
-// which is the only value an audit can trust. The engine uses the
-// payable freight net instead of the declared freight when freight is
-// owed; that net lives inside Output internals this helper does not
-// reconstruct, so freight-owed quotes keep NULL here unless all three
-// declared inputs exist (flagged on the PR).
-func cargoCIFBRL(in pricing.Input) (decimal.Decimal, bool) {
-	if in.CargoValue.IsZero() || in.DeclaredFreight == nil || in.DeclaredInsurance == nil {
-		return decimal.Zero, false
-	}
-	total := decimal.Zero
-	for _, m := range []pricing.Money{
-		{Amount: in.CargoValue, Currency: in.CargoCurrency},
-		*in.DeclaredFreight,
-		*in.DeclaredInsurance,
-	} {
-		conv, ok := customsBRL(m, in.FXRates, in.QuoteDate)
-		if !ok {
-			return decimal.Zero, false
-		}
-		total = total.Add(conv)
-	}
-	return total.Round(2), true
-}
-
-// customsBRL converts one component at the pinned CUSTOMS rate; BRL and
-// known-zero components resolve no rate (engine cifAcc.add).
-func customsBRL(m pricing.Money, rates []pricing.FXRate, quoteDate time.Time) (decimal.Decimal, bool) {
-	if m.Amount.IsZero() || m.Currency == "BRL" {
-		return m.Amount, true
-	}
-	r, ok := latestRate(rates, pricing.FXSourceCustoms, m.Currency, quoteDate)
-	if !ok {
-		return decimal.Zero, false
-	}
-	return m.Amount.Mul(r.Rate), true
-}
-
-// latestRate mirrors the engine resolver's newest-at-or-before pick: a
-// stale bulletin still applies (the engine flags it STALE_FX on its
-// side), a rate newer than the target is never touched.
-func latestRate(rates []pricing.FXRate, source, currency string, maxDate time.Time) (pricing.FXRate, bool) {
-	var best pricing.FXRate
-	found := false
-	limit := maxDate.UTC().Truncate(24 * time.Hour)
-	for _, r := range rates {
-		if r.Source != source || r.Currency != currency {
-			continue
-		}
-		d := r.Date.UTC().Truncate(24 * time.Hour)
-		if d.After(limit) {
-			continue
-		}
-		if !found || d.After(best.Date.UTC().Truncate(24*time.Hour)) {
-			best, found = r, true
-		}
-	}
-	return best, found
-}
-
-func loadUSDDisplay(ctx context.Context, tx pgx.Tx, pricedAt time.Time, lines []pricing.Line) (*pricing.USDDisplay, error) {
-	currencies := pricing.USDDisplayCurrencies(lines)
-	rates, err := fx.LoadRates(ctx, tx, currencies, pricedAt.AddDate(0, 0, -fxWindowDays))
-	if err != nil {
-		return nil, fmt.Errorf("jobs: rfq_price: USD display rates: %w", err)
-	}
-	return pricing.BuildUSDDisplay(lines, rates, pricedAt), nil
-}
+// The v1 cargo-CIF and usd_display re-conversions that used to live here
+// are intentionally gone: v2 persistence derives those projections only
+// from the priced envelope's canonical lines and pinned FX provenance
+// (rfqprice_usd.go). Re-reading app.fx_rates at write time could drift
+// from the decision the engine actually took.

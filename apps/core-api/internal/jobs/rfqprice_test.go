@@ -39,6 +39,12 @@ type priceRig struct {
 
 func newPriceRig(t *testing.T, db *tenantdb.DB) *priceRig {
 	t.Helper()
+	// Canonical v2 conversion needs the unspread PTAX USD denominator even
+	// for BRL-only quotes. Seed the exact pricing-time business-day pin in
+	// every rig; ON CONFLICT keeps the shared reference table deterministic
+	// across tests, while the FX integration tests can still exercise the
+	// same value through their local BCB server.
+	seedFXRate(t, db, "PTAX", "USD", "5.000000", "2026-03-09")
 	worker := jobs.NewRfqPriceWorker(db, func() time.Time { return pricedNow })
 	client, err := river.NewClient(riverpgxv5.New(db.Pool()), &river.Config{
 		Schema:            "river",
@@ -245,9 +251,12 @@ type quoteRow struct {
 	InputsHash    string
 	CarrierOffer  *uuid.UUID
 	CargoCIF      *string
+	CargoCIFUSD   *string
 	TotalCost     string
+	TotalCostUSD  string
 	TargetMargin  string
 	FinalPrice    string
+	FinalPriceUSD string
 	Confidence    string
 	PricingResult []byte
 }
@@ -260,7 +269,8 @@ func loadQuotes(t *testing.T, db *tenantdb.DB, org, rfq uuid.UUID) []quoteRow {
 		rows, err := tx.Query(ctx, `
 			SELECT id, quote_number, version, status::text, quote_date, priced_at,
 			       coalesce(inputs_hash,''), carrier_offer_id, cargo_cif_brl::text,
-			       total_cost_brl::text, target_margin::text, final_price_brl::text,
+			       cargo_cif_usd::text, total_cost_brl::text, total_cost_usd::text,
+			       target_margin::text, final_price_brl::text, final_price_usd::text,
 			       overall_confidence::text, coalesce(pricing_result_json::text,'')
 			FROM app.quotes WHERE rfq_id = $1 ORDER BY version`, rfq)
 		if err != nil {
@@ -271,8 +281,9 @@ func loadQuotes(t *testing.T, db *tenantdb.DB, org, rfq uuid.UUID) []quoteRow {
 			var q quoteRow
 			var payload string
 			if err := rows.Scan(&q.ID, &q.Number, &q.Version, &q.Status, &q.QuoteDate,
-				&q.PricedAt, &q.InputsHash, &q.CarrierOffer, &q.CargoCIF,
-				&q.TotalCost, &q.TargetMargin, &q.FinalPrice, &q.Confidence, &payload); err != nil {
+				&q.PricedAt, &q.InputsHash, &q.CarrierOffer, &q.CargoCIF, &q.CargoCIFUSD,
+				&q.TotalCost, &q.TotalCostUSD, &q.TargetMargin, &q.FinalPrice, &q.FinalPriceUSD,
+				&q.Confidence, &payload); err != nil {
 				return err
 			}
 			q.PricingResult = []byte(payload)
@@ -294,7 +305,9 @@ type lineRow struct {
 	Amount     string
 	FXRate     string
 	CostBRL    string
+	CostUSD    string
 	SellBRL    string
+	SellUSD    string
 	Confidence string
 	Flags      string
 }
@@ -307,7 +320,8 @@ func loadLines(t *testing.T, db *tenantdb.DB, org, quote uuid.UUID) []lineRow {
 			SELECT sort_order, category::text, source_type::text, private_tariff_id,
 			       public_snapshot_id,
 			       original_currency, original_amount::text, fx_rate_used::text,
-			       cost_amount_brl::text, sell_amount_brl::text, line_confidence::text,
+			       cost_amount_brl::text, cost_amount_usd::text,
+			       sell_amount_brl::text, sell_amount_usd::text, line_confidence::text,
 			       flags::text
 			FROM app.quote_line_items WHERE quote_id = $1 ORDER BY sort_order`, quote)
 		if err != nil {
@@ -318,8 +332,8 @@ func loadLines(t *testing.T, db *tenantdb.DB, org, quote uuid.UUID) []lineRow {
 			var l lineRow
 			if err := rows.Scan(&l.SortOrder, &l.Category, &l.SourceType, &l.TariffID,
 				&l.SnapshotID,
-				&l.Currency, &l.Amount, &l.FXRate, &l.CostBRL, &l.SellBRL, &l.Confidence,
-				&l.Flags); err != nil {
+				&l.Currency, &l.Amount, &l.FXRate, &l.CostBRL, &l.CostUSD,
+				&l.SellBRL, &l.SellUSD, &l.Confidence, &l.Flags); err != nil {
 				return err
 			}
 			out = append(out, l)
@@ -373,10 +387,13 @@ func TestRfqPriceHappyPath(t *testing.T) {
 	assert.Equal(t, pricedNow, q.PricedAt.UTC())
 	assert.NotEmpty(t, q.InputsHash)
 	assert.Nil(t, q.CarrierOffer)
-	assert.Nil(t, q.CargoCIF, "cargo_cif_brl stays NULL — the engine exposes no CIF base")
+	assert.Nil(t, q.CargoCIF, "no declared cargo inputs — both CIF columns honestly stay NULL")
+	assert.Nil(t, q.CargoCIFUSD)
 	assert.Equal(t, "350.00", q.TotalCost)
+	assert.Equal(t, "70.00", q.TotalCostUSD, "canonical USD cost: BRL 350 / pinned PTAX 5")
 	assert.Equal(t, "0.1800", q.TargetMargin)
 	assert.Equal(t, "350.00", q.FinalPrice, "pass-through groups sell at cost")
+	assert.Equal(t, "70.00", q.FinalPriceUSD)
 	assert.Equal(t, "0.8500", q.Confidence, "extraction confidence carries to the quote")
 	assert.Contains(t, string(q.PricingResult), `"fallback_reason": null`,
 		"no fallback happened — the provenance key is still explicit")
@@ -390,7 +407,11 @@ func TestRfqPriceHappyPath(t *testing.T) {
 	require.NotNil(t, l.TariffID)
 	assert.Equal(t, tariffID, *l.TariffID)
 	assert.Equal(t, "BRL", l.Currency)
-	assert.Equal(t, "1.000000", l.FXRate)
+	assert.Equal(t, "0.200000", l.FXRate, "the compatibility column is the pivot-combined USD-per-BRL factor")
+	assert.Equal(t, "350.00", l.CostBRL)
+	assert.Equal(t, "70.00", l.CostUSD)
+	assert.Equal(t, "350.00", l.SellBRL)
+	assert.Equal(t, "70.00", l.SellUSD)
 	assert.Equal(t, "0.8500", l.Confidence, "line confidence carries the quote's overall")
 
 	// rfq_render landed in the same commit, addressed by quote id.
@@ -520,8 +541,10 @@ func TestRfqPriceExportCompletes(t *testing.T) {
 	assert.Equal(t, 1, q.Version)
 	assert.Equal(t, "DRAFT", q.Status)
 	assert.Equal(t, "420.00", q.TotalCost)
+	assert.Equal(t, "84.00", q.TotalCostUSD, "canonical USD converts BRL 420 at pinned PTAX 5")
 	assert.Equal(t, "0.1800", q.TargetMargin)
 	assert.Equal(t, "420.00", q.FinalPrice, "export block A sells at cost — pass-through")
+	assert.Equal(t, "84.00", q.FinalPriceUSD)
 	assert.Equal(t, "0.9000", q.Confidence)
 	assert.Contains(t, string(q.PricingResult), `"fallback_reason": null`,
 		"no freight was owed, so no offer fallback could happen")
@@ -536,12 +559,16 @@ func TestRfqPriceExportCompletes(t *testing.T) {
 	require.NotNil(t, bl.TariffID)
 	assert.Equal(t, blID, *bl.TariffID)
 	assert.Equal(t, "120.00", bl.CostBRL, "PER_PROCESS stays flat")
+	assert.Equal(t, "24.00", bl.CostUSD)
+	assert.Equal(t, "24.00", bl.SellUSD)
 	assert.Equal(t, "[]", bl.Flags)
 	thc := lines[1]
 	assert.Equal(t, "ORIGIN_CHARGES", thc.Category)
 	require.NotNil(t, thc.TariffID)
 	assert.Equal(t, thcID, *thc.TariffID)
 	assert.Equal(t, "300.00", thc.CostBRL, "PER_CONTAINER multiplies by quantity 2")
+	assert.Equal(t, "60.00", thc.CostUSD)
+	assert.Equal(t, "60.00", thc.SellUSD)
 	assert.Contains(t, thc.Flags, "PER_CONTAINER:2",
 		"the basis multiplier rides the line's audit flags")
 
@@ -551,6 +578,34 @@ func TestRfqPriceExportCompletes(t *testing.T) {
 		`SELECT count(*) FROM river.river_job WHERE kind = 'rfq_render' AND queue = 'render'
 		 AND args ->> 'quote_id' = $1`, q.ID.String())
 	assert.Equal(t, 1, n, "the render stage was chained in the same commit")
+}
+
+// TestRfqPriceDDPZeroQuoteNeedsNoFX: DDP import is a valid nothing-payable
+// COMPLETE output. v2 writes the zero USD/BRL totals without requiring the
+// PTAX USD denominator a nonzero quote must pin (spec 2026-12-01).
+func TestRfqPriceDDPZeroQuoteNeedsNoFX(t *testing.T) {
+	db := testenv.Open(t)
+	org := uuid.New()
+	testenv.SeedOrganization(t, org, "price-ddp-zero")
+	rig := newPriceRig(t, db)
+	fields := importFields()
+	fields["incoterm"] = "DDP"
+	rfq := seedPricedRFQ(t, db, org, extractionDoc(fields), "0.9000")
+	seedPriceRule(t, db, org, "ALL", "", "", "0.1800", "")
+
+	require.NoError(t, rig.worker.Work(context.Background(), priceJob(org, uuid.New(), rfq)))
+
+	status, review := rfqState(t, db, org, rfq)
+	assert.Equal(t, "READY", status)
+	assert.Empty(t, review)
+	quotes := loadQuotes(t, db, org, rfq)
+	require.Len(t, quotes, 1)
+	assert.Equal(t, "0.00", quotes[0].TotalCostUSD)
+	assert.Equal(t, "0.00", quotes[0].FinalPriceUSD)
+	assert.Equal(t, "0.00", quotes[0].TotalCost)
+	assert.Equal(t, "0.00", quotes[0].FinalPrice)
+	assert.Empty(t, loadLines(t, db, org, quotes[0].ID), "nothing payable — no line rows")
+	assert.Contains(t, string(quotes[0].PricingResult), `"envelope_version": 2`)
 }
 
 // TestRfqPriceMissingTariffParks: the required customs group has no rows
