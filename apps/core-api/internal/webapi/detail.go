@@ -441,7 +441,7 @@ func usdDisplayFor(display *pricing.USDDisplay) *authapi.UsdDisplay {
 	rates := make([]authapi.UsdDisplayRate, 0, len(display.Rates))
 	for _, rate := range display.Rates {
 		rates = append(rates, authapi.UsdDisplayRate{
-			Source:   authapi.PTAX,
+			Source:   authapi.UsdDisplayRateSourcePTAX,
 			Currency: rate.Currency,
 			RateDate: openapi_types.Date{Time: rate.Date},
 			Rate:     rate.Rate.String(),

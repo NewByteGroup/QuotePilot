@@ -170,6 +170,45 @@ func (e ErrorCode) Valid() bool {
 	}
 }
 
+// Defines values for FxRatePinSource.
+const (
+	FxRatePinSourceCARRIER FxRatePinSource = "CARRIER"
+	FxRatePinSourceCUSTOMS FxRatePinSource = "CUSTOMS"
+	FxRatePinSourcePTAX    FxRatePinSource = "PTAX"
+)
+
+// Valid indicates whether the value is a known member of the FxRatePinSource enum.
+func (e FxRatePinSource) Valid() bool {
+	switch e {
+	case FxRatePinSourceCARRIER:
+		return true
+	case FxRatePinSourceCUSTOMS:
+		return true
+	case FxRatePinSourcePTAX:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InboxQuotePricingEnvelopeVersion.
+const (
+	InboxQuotePricingEnvelopeVersionN1 InboxQuotePricingEnvelopeVersion = 1
+	InboxQuotePricingEnvelopeVersionN2 InboxQuotePricingEnvelopeVersion = 2
+)
+
+// Valid indicates whether the value is a known member of the InboxQuotePricingEnvelopeVersion enum.
+func (e InboxQuotePricingEnvelopeVersion) Valid() bool {
+	switch e {
+	case InboxQuotePricingEnvelopeVersionN1:
+		return true
+	case InboxQuotePricingEnvelopeVersionN2:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InboxQuoteStatus.
 const (
 	AwaitingReview InboxQuoteStatus = "awaiting_review"
@@ -311,6 +350,24 @@ func (e OpsQuarantineReason) Valid() bool {
 	case MultiMatch:
 		return true
 	case NoMatch:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PriceCompositionPricingEnvelopeVersion.
+const (
+	PriceCompositionPricingEnvelopeVersionN1 PriceCompositionPricingEnvelopeVersion = 1
+	PriceCompositionPricingEnvelopeVersionN2 PriceCompositionPricingEnvelopeVersion = 2
+)
+
+// Valid indicates whether the value is a known member of the PriceCompositionPricingEnvelopeVersion enum.
+func (e PriceCompositionPricingEnvelopeVersion) Valid() bool {
+	switch e {
+	case PriceCompositionPricingEnvelopeVersionN1:
+		return true
+	case PriceCompositionPricingEnvelopeVersionN2:
 		return true
 	default:
 		return false
@@ -529,13 +586,13 @@ func (e SessionUserRole) Valid() bool {
 
 // Defines values for UsdDisplayRateSource.
 const (
-	PTAX UsdDisplayRateSource = "PTAX"
+	UsdDisplayRateSourcePTAX UsdDisplayRateSource = "PTAX"
 )
 
 // Valid indicates whether the value is a known member of the UsdDisplayRateSource enum.
 func (e UsdDisplayRateSource) Valid() bool {
 	switch e {
-	case PTAX:
+	case UsdDisplayRateSourcePTAX:
 		return true
 	default:
 		return false
@@ -613,8 +670,18 @@ type ApproveQuoteResponse struct {
 	// ApprovedByUserID User UUID of the approving analyst.
 	ApprovedByUserID string `json:"approved_by_user_id"`
 
+	// FinalPriceUsd Canonical USD customer total of the exact version the approval gate
+	// evaluated (`final_price_usd`). Null on transition-era rows whose USD
+	// columns are NULL.
+	FinalPriceUsd *Money `json:"finalPriceUsd,omitempty"`
+
 	// ID Quote version UUID.
 	ID string `json:"id"`
+
+	// MarginUsd Canonical USD margin (`finalPriceUsd - totalCostUsd`) used by the
+	// negative-margin approval gate. Null on transition-era rows whose USD
+	// columns are NULL.
+	MarginUsd *Money `json:"marginUsd,omitempty"`
 
 	// Status Mirrors the `app.quote_status` enum (migration 0002; `REJECTED`
 	// arrived with migration 0021). Approval leaves the version `DRAFT`
@@ -623,6 +690,10 @@ type ApproveQuoteResponse struct {
 	// `REJECTED` is the terminal analyst refusal of POST
 	// /quotes/{id}/reject.
 	Status QuoteStatus `json:"status"`
+
+	// TotalCostUsd Canonical USD cost total of the exact version the approval gate
+	// evaluated. Null on transition-era rows whose USD columns are NULL.
+	TotalCostUsd *Money `json:"totalCostUsd,omitempty"`
 }
 
 // CompanyIdentity defines model for CompanyIdentity.
@@ -817,6 +888,27 @@ type ExtractedField struct {
 	Value    string `json:"value"`
 }
 
+// FxRatePin One FX rate pin recorded in a quote version's pricing envelope. `rate`
+// is BRL per one unit of `currency`; `spread` is the fractional internal
+// safety multiplier applied on top of the PTAX numerator for the line
+// class that pin served (`0` when none). v2 envelopes pin PTAX only;
+// CARRIER/CUSTOMS values exist so immutable v1 envelopes can explain the
+// rates they actually used.
+type FxRatePin struct {
+	Currency string `json:"currency"`
+
+	// Rate Base BRL-per-unit rate before the spread multiplier.
+	Rate     string             `json:"rate"`
+	RateDate openapi_types.Date `json:"rateDate"`
+	Source   FxRatePinSource    `json:"source"`
+
+	// Spread Fractional safety margin, e.g. "0.03" for 3%; "0" when unused.
+	Spread string `json:"spread"`
+}
+
+// FxRatePinSource defines model for FxRatePin.Source.
+type FxRatePinSource string
+
 // InboxQuote defines model for InboxQuote.
 type InboxQuote struct {
 	// ConfidencePercent Deterministic extraction confidence (RFC-004). Null while processing.
@@ -826,11 +918,18 @@ type InboxQuote struct {
 	// Equipment Null until the extraction agent resolves the modal.
 	Equipment *Equipment `json:"equipment"`
 
-	// EstimatedTotal Null while the quote is still processing.
+	// EstimatedTotal Legacy compatibility total; null while the quote is still processing.
+	// On pre-cutover v1 rows it is the historical per-currency rollup. New
+	// clients read `usdTotal` as the primary proposal total.
 	EstimatedTotal *Money `json:"estimatedTotal"`
 
 	// ID The RFQ's id (`app.rfq_requests.id`), stable across quote versions.
 	ID openapi_types.UUID `json:"id"`
+
+	// PricingEnvelopeVersion Optional read aid for internal audit clients: 1 is a legacy
+	// original-currency/BRL pricing envelope, 2 is the USD-canonical
+	// envelope. Null while no priced quote version exists.
+	PricingEnvelopeVersion *InboxQuotePricingEnvelopeVersion `json:"pricingEnvelopeVersion,omitempty"`
 
 	// QuoteVersionID The latest quote version's id (`app.quotes.id`) — the path
 	// parameter of `POST /quotes/{id}/approve`. Null while no quote
@@ -852,9 +951,18 @@ type InboxQuote struct {
 	Status  InboxQuoteStatus `json:"status"`
 	Subject string           `json:"subject"`
 
-	// UsdTotal Complete USD display equivalent, when available for this quote version.
+	// UsdTotal Primary USD proposal total for this quote version. On USD-canonical
+	// v2 rows it is the pinned `final_price_usd`; on compatible pre-cutover
+	// v1 rows it remains the pinned display equivalent from the USD-quote-view
+	// contract. Null while processing or when a legacy row has no computable
+	// projection.
 	UsdTotal *Money `json:"usdTotal,omitempty"`
 }
+
+// InboxQuotePricingEnvelopeVersion Optional read aid for internal audit clients: 1 is a legacy
+// original-currency/BRL pricing envelope, 2 is the USD-canonical
+// envelope. Null while no priced quote version exists.
+type InboxQuotePricingEnvelopeVersion int
 
 // InboxQuotePage defines model for InboxQuotePage.
 type InboxQuotePage struct {
@@ -892,10 +1000,14 @@ type InboxSummary struct {
 
 // LineSellEdit defines model for LineSellEdit.
 type LineSellEdit struct {
-	// Amount New sell amount in the line's ORIGINAL currency, decimal
-	// string (never a JSON number — money cannot ride floats).
+	// Amount New sell amount in USD for a USD-canonical v2 draft, decimal
+	// string (never a JSON number — money cannot ride floats). The
+	// line still carries its original currency and original amount
+	// as internal provenance, but manual commercial sells are USD.
 	// Non-negative, at most minor-unit precision, below the
 	// numeric(14,2) ceiling; violations are 422, not rounding.
+	// Immutable pre-cutover v1 drafts are not editable through this
+	// request shape.
 	Amount string `json:"amount"`
 
 	// LineItemID Quote line item UUID (`app.quote_line_items.id`) of THIS
@@ -1139,28 +1251,80 @@ type PasswordSetRequest struct {
 type PriceComposition struct {
 	ConfidencePercent int `json:"confidencePercent"`
 
-	// Fx First applied FX rate; null when nothing was converted.
-	Fx     *AppliedFxRate `json:"fx"`
-	Margin Money          `json:"margin"`
+	// Fx Legacy display-oriented first applied FX rate; null when nothing was
+	// converted. Internal audit clients use `fxPins` for complete provenance.
+	Fx *AppliedFxRate `json:"fx"`
+
+	// FxPins Internal conversion provenance pinned into this quote version. v2
+	// pins are PTAX-only and may repeat one PTAX row with different spread
+	// values; pre-cutover v1 rows may expose the CARRIER or CUSTOMS pins
+	// that version actually used. Customer documents never expose this.
+	FxPins *[]FxRatePin `json:"fxPins,omitempty"`
+
+	// Margin Legacy compatibility margin. New clients read `marginUsd` as the
+	// primary margin because approval compares cost and sell in USD.
+	Margin Money `json:"margin"`
 
 	// MarginPercent Target margin as a decimal string (no floats).
 	MarginPercent string `json:"marginPercent"`
-	ProposalTotal Money  `json:"proposalTotal"`
+
+	// MarginUsd Primary canonical USD margin (`proposalTotalUsd - totalCostUsd`).
+	// Null on immutable pre-cutover v1 rows whose USD columns are NULL.
+	MarginUsd *Money `json:"marginUsd,omitempty"`
+
+	// PricingEnvelopeVersion Optional read aid for internal audit clients: 1 is a legacy
+	// original-currency/BRL pricing envelope, 2 is the USD-canonical
+	// envelope. Null only when no pricing envelope exists.
+	PricingEnvelopeVersion *PriceCompositionPricingEnvelopeVersion `json:"pricingEnvelopeVersion,omitempty"`
+
+	// ProposalTotal Legacy compatibility proposal total. On pre-cutover v1 rows it is
+	// the historical internal total; on v2 rows it is the transitional BRL
+	// materialization. New clients read `proposalTotalUsd` as primary.
+	ProposalTotal Money `json:"proposalTotal"`
+
+	// ProposalTotalUsd Primary canonical USD customer proposal total (`final_price_usd`)
+	// for a USD-native (v2) quote version. Null on immutable pre-cutover
+	// v1 rows whose USD columns are NULL.
+	ProposalTotalUsd *Money `json:"proposalTotalUsd,omitempty"`
 
 	// RecalcFxThresholdPercent Percentage as a decimal string (no floats), e.g. "12.0".
 	RecalcFxThresholdPercent DecimalPercent `json:"recalcFxThresholdPercent"`
 	Sections                 []PriceSection `json:"sections"`
-	TotalCost                Money          `json:"totalCost"`
-	UsdDisplay               *UsdDisplay    `json:"usdDisplay,omitempty"`
-	ValidityHours            int            `json:"validityHours"`
+
+	// TotalCost Legacy compatibility cost total. On pre-cutover v1 rows it is the
+	// historical BRL/internal total; on v2 rows it is the transitional BRL
+	// materialization. New clients read `totalCostUsd` as primary.
+	TotalCost Money `json:"totalCost"`
+
+	// TotalCostUsd Primary canonical USD cost total for a USD-native (v2) quote version.
+	// Null on immutable pre-cutover v1 rows whose USD columns are NULL.
+	TotalCostUsd *Money `json:"totalCostUsd,omitempty"`
+
+	// UsdDisplay Compatibility projection from the USD-quote-view contract. On v2 it
+	// agrees with the primary USD totals; it is not a second source of truth.
+	UsdDisplay    *UsdDisplay `json:"usdDisplay,omitempty"`
+	ValidityHours int         `json:"validityHours"`
 }
+
+// PriceCompositionPricingEnvelopeVersion Optional read aid for internal audit clients: 1 is a legacy
+// original-currency/BRL pricing envelope, 2 is the USD-canonical
+// envelope. Null only when no pricing envelope exists.
+type PriceCompositionPricingEnvelopeVersion int
 
 // PriceItem defines model for PriceItem.
 type PriceItem struct {
-	Amount   Money   `json:"amount"`
-	Detail   *string `json:"detail"`
-	Inferred bool    `json:"inferred"`
-	Label    string  `json:"label"`
+	// Amount Compatibility sell amount. On pre-cutover v1 rows it is the pinned
+	// original-currency sell; on v2 rows it is the USD commercial sell.
+	// New clients use `sellAmountUsd` for canonical money and
+	// `originalAmount` for source provenance.
+	Amount Money `json:"amount"`
+
+	// CostAmountUsd Primary canonical USD cost for this line. Null on immutable
+	// pre-cutover v1 rows whose USD columns are NULL.
+	CostAmountUsd *Money  `json:"costAmountUsd,omitempty"`
+	Detail        *string `json:"detail"`
+	Inferred      bool    `json:"inferred"`
+	Label         string  `json:"label"`
 
 	// LineItemID The persisted app.quote_line_items id for this line on the
 	// returned quote version — the handle `POST /quotes/{id}/edit`
@@ -1169,7 +1333,20 @@ type PriceItem struct {
 	// #122). Null only when the stored line rows and the pricing
 	// output disagree — contract drift, not a normal state.
 	LineItemID *openapi_types.UUID `json:"lineItemId"`
-	UsdAmount  *Money              `json:"usdAmount,omitempty"`
+
+	// OriginalAmount Internal source-cost provenance in the line's original currency.
+	// This is audit data only; customer documents render clean USD and
+	// never expose it.
+	OriginalAmount *Money `json:"originalAmount,omitempty"`
+
+	// SellAmountUsd Primary canonical USD customer sell for this line, including manual
+	// edits after the edit-path inversion. Null on immutable pre-cutover
+	// v1 rows whose USD columns are NULL.
+	SellAmountUsd *Money `json:"sellAmountUsd,omitempty"`
+
+	// UsdAmount Compatibility USD sell projection from the USD-quote-view contract.
+	// When present on a v2 row it agrees with `sellAmountUsd`.
+	UsdAmount *Money `json:"usdAmount,omitempty"`
 }
 
 // PriceSection defines model for PriceSection.
@@ -1643,7 +1820,7 @@ type UpdateUserPreferencesRequest struct {
 	Name     *string       `json:"name,omitempty"`
 }
 
-// UsdDisplay Internal USD equivalent pinned to the quote version; not a billing currency.
+// UsdDisplay Internal USD equivalent pinned to the quote version; not a billing currency. On v2 it is a compatibility projection of the primary USD totals.
 type UsdDisplay struct {
 	Margin        Money            `json:"margin"`
 	ProposalTotal Money            `json:"proposalTotal"`
