@@ -477,8 +477,27 @@ export interface components {
             route: components["schemas"]["Route"];
             equipment: components["schemas"]["Equipment"];
             status: components["schemas"]["QuoteStatus"];
-            /** @description Null while the quote is still processing. */
+            /**
+             * @description Legacy compatibility total; null while the quote is still processing.
+             *     On pre-cutover v1 rows it is the historical per-currency rollup. New
+             *     clients read `usdTotal` as the primary proposal total.
+             */
             estimatedTotal: components["schemas"]["Money"] | null;
+            /**
+             * @description Primary USD proposal total for this quote version. On USD-canonical
+             *     v2 rows it is the pinned `final_price_usd`; on compatible pre-cutover
+             *     v1 rows it remains the pinned display equivalent from the USD-quote-view
+             *     contract. Null while processing or when a legacy row has no computable
+             *     projection.
+             */
+            usdTotal?: components["schemas"]["Money"] | null;
+            /**
+             * @description Optional read aid for internal audit clients: 1 is a legacy
+             *     original-currency/BRL pricing envelope, 2 is the USD-canonical
+             *     envelope. Null while no priced quote version exists.
+             * @enum {integer|null}
+             */
+            pricingEnvelopeVersion?: 1 | 2 | null;
             /** @description Deterministic extraction confidence (RFC-004). Null while processing. */
             confidencePercent: number | null;
             /**
@@ -637,11 +656,60 @@ export interface components {
         };
         PriceComposition: {
             sections: components["schemas"]["PriceSection"][];
+            /**
+             * @description Legacy compatibility cost total. On pre-cutover v1 rows it is the
+             *     historical BRL/internal total; on v2 rows it is the transitional BRL
+             *     materialization. New clients read `totalCostUsd` as primary.
+             */
             totalCost: components["schemas"]["Money"];
             /** @description Target margin as a decimal string (no floats). */
             marginPercent: string;
+            /**
+             * @description Legacy compatibility margin. New clients read `marginUsd` as the
+             *     primary margin because approval compares cost and sell in USD.
+             */
             margin: components["schemas"]["Money"];
+            /**
+             * @description Legacy compatibility proposal total. On pre-cutover v1 rows it is
+             *     the historical internal total; on v2 rows it is the transitional BRL
+             *     materialization. New clients read `proposalTotalUsd` as primary.
+             */
             proposalTotal: components["schemas"]["Money"];
+            /**
+             * @description Primary canonical USD cost total for a USD-native (v2) quote version.
+             *     Null on immutable pre-cutover v1 rows whose USD columns are NULL.
+             */
+            totalCostUsd?: components["schemas"]["Money"] | null;
+            /**
+             * @description Primary canonical USD margin (`proposalTotalUsd - totalCostUsd`).
+             *     Null on immutable pre-cutover v1 rows whose USD columns are NULL.
+             */
+            marginUsd?: components["schemas"]["Money"] | null;
+            /**
+             * @description Primary canonical USD customer proposal total (`final_price_usd`)
+             *     for a USD-native (v2) quote version. Null on immutable pre-cutover
+             *     v1 rows whose USD columns are NULL.
+             */
+            proposalTotalUsd?: components["schemas"]["Money"] | null;
+            /**
+             * @description Optional read aid for internal audit clients: 1 is a legacy
+             *     original-currency/BRL pricing envelope, 2 is the USD-canonical
+             *     envelope. Null only when no pricing envelope exists.
+             * @enum {integer|null}
+             */
+            pricingEnvelopeVersion?: 1 | 2 | null;
+            /**
+             * @description Internal conversion provenance pinned into this quote version. v2
+             *     pins are PTAX-only and may repeat one PTAX row with different spread
+             *     values; pre-cutover v1 rows may expose the CARRIER or CUSTOMS pins
+             *     that version actually used. Customer documents never expose this.
+             */
+            fxPins?: components["schemas"]["FxRatePin"][];
+            /**
+             * @description Compatibility projection from the USD-quote-view contract. On v2 it
+             *     agrees with the primary USD totals; it is not a second source of truth.
+             */
+            usdDisplay?: components["schemas"]["UsdDisplay"] | null;
             confidencePercent: number;
             fx: components["schemas"]["AppliedFxRate"];
             validityHours: number;
@@ -661,8 +729,35 @@ export interface components {
         PriceItem: {
             label: string;
             detail: string | null;
+            /**
+             * @description Compatibility sell amount. On pre-cutover v1 rows it is the pinned
+             *     original-currency sell; on v2 rows it is the USD commercial sell.
+             *     New clients use `sellAmountUsd` for canonical money and
+             *     `originalAmount` for source provenance.
+             */
             amount: components["schemas"]["Money"];
+            /**
+             * @description Compatibility USD sell projection from the USD-quote-view contract.
+             *     When present on a v2 row it agrees with `sellAmountUsd`.
+             */
             usdAmount?: components["schemas"]["Money"] | null;
+            /**
+             * @description Primary canonical USD cost for this line. Null on immutable
+             *     pre-cutover v1 rows whose USD columns are NULL.
+             */
+            costAmountUsd?: components["schemas"]["Money"] | null;
+            /**
+             * @description Primary canonical USD customer sell for this line, including manual
+             *     edits after the edit-path inversion. Null on immutable pre-cutover
+             *     v1 rows whose USD columns are NULL.
+             */
+            sellAmountUsd?: components["schemas"]["Money"] | null;
+            /**
+             * @description Internal source-cost provenance in the line's original currency.
+             *     This is audit data only; customer documents render clean USD and
+             *     never expose it.
+             */
+            originalAmount?: components["schemas"]["Money"] | null;
             inferred: boolean;
             /**
              * Format: uuid
@@ -672,6 +767,41 @@ export interface components {
              *     and the pricing output.
              */
             lineItemId: string | null;
+        };
+        /**
+         * @description One FX rate pin recorded in a quote version's pricing envelope. `rate`
+         *     is BRL per one unit of `currency`; `spread` is the fractional internal
+         *     safety multiplier applied on top of the PTAX numerator for the line
+         *     class that pin served (`0` when none). v2 envelopes pin PTAX only;
+         *     CARRIER/CUSTOMS values exist so immutable v1 envelopes can explain the
+         *     rates they actually used.
+         */
+        FxRatePin: {
+            /** @enum {string} */
+            source: "CARRIER" | "PTAX" | "CUSTOMS";
+            currency: string;
+            /** Format: date */
+            rateDate: string;
+            /** @description Base BRL-per-unit rate before the spread multiplier. */
+            rate: string;
+            /** @description Fractional safety margin, e.g. "0.03" for 3%; "0" when unused. */
+            spread: string;
+        };
+        /** @description Internal USD equivalent pinned to the quote version; not a billing currency. On v2 it is a compatibility projection of the primary USD totals. */
+        UsdDisplay: {
+            totalCost: components["schemas"]["Money"];
+            proposalTotal: components["schemas"]["Money"];
+            margin: components["schemas"]["Money"];
+            rates: components["schemas"]["UsdDisplayRate"][];
+        };
+        UsdDisplayRate: {
+            /** @enum {string} */
+            source: "PTAX";
+            currency: string;
+            /** Format: date */
+            rateDate: string;
+            /** @description BRL per one unit of currency, PTAX closing sell. */
+            rate: string;
         };
         /** @description Percentage as a decimal string (no floats), e.g. "12.0". */
         DecimalPercent: string;
@@ -882,6 +1012,23 @@ export interface components {
             approved_at: string;
             /** @description User UUID of the approving analyst. */
             approved_by_user_id: string;
+            /**
+             * @description Canonical USD cost total of the exact version the approval gate
+             *     evaluated. Null on transition-era rows whose USD columns are NULL.
+             */
+            totalCostUsd?: components["schemas"]["Money"] | null;
+            /**
+             * @description Canonical USD customer total of the exact version the approval gate
+             *     evaluated (`final_price_usd`). Null on transition-era rows whose USD
+             *     columns are NULL.
+             */
+            finalPriceUsd?: components["schemas"]["Money"] | null;
+            /**
+             * @description Canonical USD margin (`finalPriceUsd - totalCostUsd`) used by the
+             *     negative-margin approval gate. Null on transition-era rows whose USD
+             *     columns are NULL.
+             */
+            marginUsd?: components["schemas"]["Money"] | null;
         };
         ApproveConflict: {
             /**

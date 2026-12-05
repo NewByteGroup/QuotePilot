@@ -879,6 +879,12 @@ type AppQuote struct {
 	RejectedAt            pgtype.Timestamptz
 	RejectedByUserID      pgtype.UUID
 	RejectionReason       *string
+	// Canonical USD declared CIF basis for v2 quote versions, rounded once to cents after summing converted goods, freight and insurance. NULL when the CIF base is not computable and on immutable pre-cutover v1 rows; never backfilled. cargo_cif_brl remains the transitional derived BRL materialization.
+	CargoCifUsd *decimal.Decimal
+	// Canonical USD total cost for v2 quote versions: sum of rounded quote_line_items.cost_amount_usd values. NULL on immutable pre-cutover v1 rows; never backfilled. total_cost_brl remains the transitional derived BRL materialization.
+	TotalCostUsd *decimal.Decimal
+	// Canonical USD customer proposal total for v2 quote versions: sum of rounded quote_line_items.sell_amount_usd values and the amount used by the negative-margin gate. NULL on immutable pre-cutover v1 rows; never backfilled. final_price_brl remains the transitional derived BRL materialization.
+	FinalPriceUsd *decimal.Decimal
 }
 
 type AppQuoteLineItem struct {
@@ -900,6 +906,10 @@ type AppQuoteLineItem struct {
 	LineConfidence   decimal.Decimal
 	Flags            []byte
 	CreatedAt        pgtype.Timestamptz
+	// Canonical USD cost for a v2 quote line, converted at pricing time through pinned PTAX BRL rates and rounded once to cents. NULL on immutable pre-cutover v1 rows; never backfilled. cost_amount_brl remains the transitional derived BRL materialization.
+	CostAmountUsd *decimal.Decimal
+	// Canonical USD customer sell for a v2 quote line, including manual-edit amounts after the edit-path inversion. NULL on immutable pre-cutover v1 rows; never backfilled. sell_amount_brl remains the transitional derived BRL materialization.
+	SellAmountUsd *decimal.Decimal
 }
 
 type AppQuoteSendClaim struct {

@@ -80,7 +80,7 @@ func TestQuoteDetailUSDDisplay(t *testing.T) {
 		*detail.Pricing.Sections[1].Items[0].UsdAmount, "BRL 575 at pinned PTAX 5")
 
 	require.Len(t, detail.Pricing.UsdDisplay.Rates, 1)
-	assert.Equal(t, authapi.PTAX, detail.Pricing.UsdDisplay.Rates[0].Source)
+	assert.Equal(t, authapi.UsdDisplayRateSourcePTAX, detail.Pricing.UsdDisplay.Rates[0].Source)
 	assert.Equal(t, "USD", detail.Pricing.UsdDisplay.Rates[0].Currency)
 	assert.Equal(t, now.AddDate(0, 0, -5).Format("2006-01-02"),
 		detail.Pricing.UsdDisplay.Rates[0].RateDate.Format("2006-01-02"))
