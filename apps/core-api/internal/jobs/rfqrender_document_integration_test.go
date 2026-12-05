@@ -57,6 +57,38 @@ func renderPricingOutput() pricing.Output {
 	}
 }
 
+// renderPricingOutputV2 is the canonical-USD counterpart of the v1 pin:
+// provenance currencies differ per line, but the commercial groups are the
+// two USD payload groups the customer document consumes.
+func renderPricingOutputV2() pricing.Output {
+	d := decimal.RequireFromString
+	return pricing.Output{
+		EnvelopeVersion: pricing.EnvelopeVersion2,
+		Status:          pricing.StatusComplete,
+		Assumptions:     []pricing.Assumption{pricing.AssumptionTaxesExcluded},
+		Lines: []pricing.Line{
+			{
+				Category: pricing.CategoryIntlFreight, Group: pricing.GroupInternationalFreight,
+				Description: "Ocean freight (canonical)", Currency: "EUR", OriginalAmount: d("1000"),
+				CostUSD: d("1000.00"), SellUSD: d("1150.00"), CostBRL: d("5000.00"), SellBRL: d("5750.00"),
+			},
+			{
+				Category: pricing.CategorySurcharge, Group: pricing.GroupLocalFees,
+				Description: "Terminal handling (canonical)", Currency: "BRL", OriginalAmount: d("1500"),
+				CostUSD: d("300.00"), SellUSD: d("300.00"), CostBRL: d("1500.00"), SellBRL: d("1500.00"),
+			},
+		},
+		Groups: []pricing.GroupTotal{
+			{Group: pricing.GroupInternationalFreight, Currency: "USD", Cost: d("1000.00"), Sell: d("1150.00")},
+			{Group: pricing.GroupLocalFees, Currency: "USD", Cost: d("300.00"), Sell: d("300.00")},
+		},
+		TotalCostUSD:  d("1300.00"),
+		FinalPriceUSD: d("1450.00"),
+		TotalCostBRL:  d("6500.00"),
+		FinalPriceBRL: d("7250.00"),
+	}
+}
+
 // TestRfqRenderHappyPath is the spec-S4 sequence: render → artifacts
 // under the tenant quotes prefix → pdf_storage_key → quote.rendered — all
 // inside one tenant tx.
@@ -80,6 +112,10 @@ func TestRfqRenderHappyPath(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &wire))
 	_, hasOrg := wire["organization_id"]
 	assert.False(t, hasOrg, "organization_id must never reach the render wire")
+	quoteWire, _ := wire["quote"].(map[string]any)
+	require.NotNil(t, quoteWire)
+	assert.EqualValues(t, 1, quoteWire["pricing_envelope_version"], "v1 keeps an explicit historical wire version")
+	assert.Equal(t, 1, req.Quote.PricingEnvelopeVersion)
 	assert.Equal(t, f.number, req.Quote.QuoteNumber)
 	assert.Equal(t, 1, req.Quote.Version)
 	assert.Equal(t, "2026-03-15", req.Quote.QuoteDate)
@@ -135,6 +171,131 @@ func TestRfqRenderHappyPath(t *testing.T) {
 	assert.Equal(t, f.pdfKey, meta["pdf_storage_key"])
 	assert.Equal(t, f.htmlKey, meta["html_storage_key"])
 	assert.Equal(t, f.number, meta["quote_number"])
+}
+
+// TestRfqRenderV2SendsCleanUSDWire: envelope v2 projects canonical USD
+// groups/lines onto sell_amount and strips every internal pricing field
+// from the customer-document payload (spec 2026-12-01 D8).
+func TestRfqRenderV2SendsCleanUSDWire(t *testing.T) {
+	db := testenv.Open(t)
+	pricingJSON, err := json.Marshal(renderPricingOutputV2())
+	require.NoError(t, err)
+	f := seedRender(t, db, renderOpts{
+		pricingJSON:   pricingJSON,
+		finalPrice:    "7250.00",
+		finalPriceUSD: "1450.00",
+	})
+	engine := &fakeAIEngine{render: renderResult("")}
+	worker := jobs.NewRfqRenderWorker(db, engine, platform.NewFakeStorage())
+
+	require.NoError(t, worker.Work(context.Background(), renderJob(f.org, f.rfq, f.quote, 0, 0)))
+	require.Equal(t, 1, engine.renderCalls)
+	req := engine.lastRender
+	assert.Equal(t, 2, req.Quote.PricingEnvelopeVersion)
+	assert.Equal(t, "1450.00", req.Quote.TotalUSD.StringFixed(2))
+	assert.Nil(t, req.Quote.Lines, "v2 does not carry legacy internal rows in memory")
+	require.Len(t, req.Quote.CommercialGroups, 2)
+	freight := req.Quote.CommercialGroups[0]
+	assert.Equal(t, "USD", freight.Currency)
+	assert.Nil(t, freight.SellOriginal)
+	require.NotNil(t, freight.SellAmount)
+	assert.Equal(t, "1150.00", freight.SellAmount.StringFixed(2))
+	require.Len(t, freight.Lines, 1)
+	require.NotNil(t, freight.Lines[0].SellAmount)
+	assert.Equal(t, "1150.00", freight.Lines[0].SellAmount.StringFixed(2))
+	assert.Nil(t, freight.Lines[0].SellOriginal)
+
+	raw, err := json.Marshal(req)
+	require.NoError(t, err)
+	var wire map[string]any
+	require.NoError(t, json.Unmarshal(raw, &wire))
+	quoteWire, _ := wire["quote"].(map[string]any)
+	require.NotNil(t, quoteWire)
+	assert.EqualValues(t, 2, quoteWire["pricing_envelope_version"])
+	assert.Equal(t, "1450.00", quoteWire["total_usd"])
+	for _, key := range []string{
+		"lines", "total_brl", "overall_confidence", "warnings", "assumptions",
+		"original_amount", "fx_rate_used", "cost", "margin", "spread",
+	} {
+		assert.NotContains(t, quoteWire, key)
+	}
+	groupsWire, ok := quoteWire["commercial_groups"].([]any)
+	require.True(t, ok, "commercial_groups must be an array")
+	require.Len(t, groupsWire, 2)
+	freightWire, _ := groupsWire[0].(map[string]any)
+	require.NotNil(t, freightWire)
+	assert.Equal(t, "USD", freightWire["currency"])
+	assert.Equal(t, "1150.00", freightWire["sell_amount"])
+	assert.NotContains(t, freightWire, "sell_original")
+	linesWire, ok := freightWire["lines"].([]any)
+	require.True(t, ok)
+	require.Len(t, linesWire, 1)
+	lineWire, _ := linesWire[0].(map[string]any)
+	require.NotNil(t, lineWire)
+	assert.Equal(t, map[string]any{
+		"description": "Ocean freight (canonical)",
+		"sell_amount": "1150.00",
+	}, lineWire)
+}
+
+// TestRfqRenderV2MissingUSDTotalCancels: the SQL canonical total is part
+// of the write-path contract. If it is absent or disagrees with the pinned
+// envelope, rendering would invent authority — stored drift, no paid call.
+func TestRfqRenderV2MissingUSDTotalCancels(t *testing.T) {
+	db := testenv.Open(t)
+	pricingJSON, err := json.Marshal(renderPricingOutputV2())
+	require.NoError(t, err)
+	f := seedRender(t, db, renderOpts{pricingJSON: pricingJSON})
+	engine := &fakeAIEngine{render: renderResult("")}
+
+	err = jobs.NewRfqRenderWorker(db, engine, platform.NewFakeStorage()).Work(
+		context.Background(), renderJob(f.org, f.rfq, f.quote, 0, 0))
+	assertJobCancel(t, err)
+	assert.Equal(t, 0, engine.renderCalls)
+	n, meta := auditCount(t, db, f.org, "quote.render_failed")
+	assert.Equal(t, 1, n)
+	assert.Equal(t, "stored_drift", meta["error_class"])
+}
+
+// TestRfqRenderV2NoChargesSendsZeroUSD: the v2 nothing-payable shape has
+// empty commercial groups and a zero authoritative USD total, still without
+// the legacy internal collections on the wire.
+func TestRfqRenderV2NoChargesSendsZeroUSD(t *testing.T) {
+	db := testenv.Open(t)
+	out := pricing.Output{
+		EnvelopeVersion: pricing.EnvelopeVersion2,
+		Status:          pricing.StatusComplete,
+		Lines:           []pricing.Line{},
+		Alternatives:    []pricing.Line{},
+		Groups:          []pricing.GroupTotal{},
+		Assumptions:     []pricing.Assumption{pricing.AssumptionDDPNothingPayable},
+	}
+	pricingJSON, err := json.Marshal(out)
+	require.NoError(t, err)
+	f := seedRender(t, db, renderOpts{
+		payload:       renderExtractionDoc(t, "DDP", "CNSHA", "BRSSZ"),
+		pricingJSON:   pricingJSON,
+		noLines:       true,
+		finalPrice:    "0",
+		finalPriceUSD: "0",
+	})
+	engine := &fakeAIEngine{render: renderResult("")}
+	worker := jobs.NewRfqRenderWorker(db, engine, platform.NewFakeStorage())
+
+	require.NoError(t, worker.Work(context.Background(), renderJob(f.org, f.rfq, f.quote, 0, 0)))
+	require.Equal(t, 1, engine.renderCalls)
+	raw, err := json.Marshal(engine.lastRender)
+	require.NoError(t, err)
+	var wire map[string]any
+	require.NoError(t, json.Unmarshal(raw, &wire))
+	quoteWire, _ := wire["quote"].(map[string]any)
+	require.NotNil(t, quoteWire)
+	assert.Equal(t, "0.00", quoteWire["total_usd"])
+	groupsWire, ok := quoteWire["commercial_groups"].([]any)
+	require.True(t, ok, "empty commercial_groups encode as [], never null")
+	assert.Empty(t, groupsWire)
+	assert.NotContains(t, quoteWire, "lines")
+	assert.NotContains(t, quoteWire, "total_brl")
 }
 
 // TestRfqRenderMissingCommercialPricingCancels: a pricing_result_json

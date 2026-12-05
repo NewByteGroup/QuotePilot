@@ -69,6 +69,16 @@ td.amount, th.amount {
   border-top: 0.8pt solid #14314f;
   padding: 1.5mm 2mm 0;
 }
+.total {
+  break-inside: avoid;
+  text-align: right;
+  font-size: 11pt;
+  font-weight: bold;
+  color: #14314f;
+  border-top: 1.2pt solid #14314f;
+  margin-top: 4mm;
+  padding: 2.5mm 2mm 0;
+}
 .contact {
   margin-top: 10mm;
   border-top: 0.4pt solid #c9d2da;
@@ -100,15 +110,26 @@ td.amount, th.amount {
     {% for line in group.lines %}
     <tr>
       <td>{{ line.description }}</td>
+      {% if quote.pricing_envelope_version == 2 %}
+      <td class="amount">{{ line.sell_amount | money(group.currency) }}</td>
+      {% else %}
       <td class="amount">{{ line.sell_original | money(group.currency) }}</td>
+      {% endif %}
     </tr>
     {% endfor %}
   </tbody>
 </table>
+{% if quote.pricing_envelope_version == 2 %}
+<div class="subtotal">Subtotal: {{ group.sell_amount | money(group.currency) }}</div>
+{% else %}
 <div class="subtotal">Subtotal: {{ group.sell_original | money(group.currency) }}</div>
+{% endif %}
 {% else %}
 <p>Nenhuma cobran&ccedil;a se aplica a esta cota&ccedil;&atilde;o.</p>
 {% endfor %}
+{% if quote.pricing_envelope_version == 2 %}
+<div class="total">Total: {{ quote.total_usd | money("USD") }}</div>
+{% endif %}
 <div class="contact">
   {{ org.from_name }} &middot; {{ org.reply_to }}
 </div>

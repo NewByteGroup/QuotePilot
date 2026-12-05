@@ -28,8 +28,14 @@ HEADER = {"X-Internal-Service-Key": TOKEN}
 
 
 def quote_request() -> dict[str, object]:
-    """The fixture payload as a mutable dict."""
+    """The v1 fixture payload as a mutable dict."""
     result: dict[str, object] = fixture_json("render", "quote_request.json")
+    return result
+
+
+def quote_request_v2() -> dict[str, object]:
+    """The USD-canonical v2 fixture payload as a mutable dict."""
+    result: dict[str, object] = fixture_json("render", "quote_request_v2.json")
     return result
 
 
@@ -108,6 +114,11 @@ def test_render_quote_rejects_invalid_shapes() -> None:
     assert isinstance(quote, dict)
     del quote["commercial_groups"]
 
+    missing_version = quote_request()
+    quote = missing_version["quote"]
+    assert isinstance(quote, dict)
+    del quote["pricing_envelope_version"]
+
     nested_tenant = quote_request()
     quote = nested_tenant["quote"]
     assert isinstance(quote, dict)
@@ -127,7 +138,7 @@ def test_render_quote_rejects_invalid_shapes() -> None:
 
     bad_json = b'{"correlation_id": '
 
-    for body in (no_groups, nested_tenant, bad_decimal, bad_json):
+    for body in (no_groups, missing_version, nested_tenant, bad_decimal, bad_json):
         response = post_render(body)
         assert response.status_code == 422
         assert response.json() == {"error": "invalid_render_request"}
@@ -196,6 +207,117 @@ def test_quote_html_rejects_invalid_brand_color() -> None:
 
     assert "evil.invalid" not in html
     assert "#14314F" in html
+
+
+def test_render_quote_v2_returns_valid_pdf() -> None:
+    response = post_render(quote_request_v2())
+
+    assert response.status_code == 200
+    pdf = base64.b64decode(response.json()["pdf_b64"], validate=True)
+    assert pdf.startswith(b"%PDF-")
+    assert len(pdf) < 16 << 20
+
+
+def test_quote_html_v2_renders_clean_usd_only() -> None:
+    request = RenderRequest.model_validate(quote_request_v2())
+
+    html = quote_html(request)
+
+    assert re.search(
+        r'<td>Ocean freight</td>\s*<td class="amount">USD 1\.150,00</td>', html
+    )
+    assert re.search(
+        r'<td>Terminal handling</td>\s*<td class="amount">USD 300,00</td>', html
+    )
+    assert html.count('<div class="subtotal">Subtotal: USD 1.150,00</div>') == 1
+    assert html.count('<div class="subtotal">Subtotal: USD 450,00</div>') == 1
+    assert '<div class="total">Total: USD 1.600,00</div>' in html
+    assert "16/03/2026" in html
+    # D8: the customer document is commercial USD only — no original-currency
+    # provenance, conversion rate, spread or explanatory footnote.
+    assert "R$" not in html
+    assert "PTAX" not in html
+    assert "fx" not in html.lower()
+    assert "spread" not in html.lower()
+    assert "provenan" not in html.lower()
+    assert "sell_original" not in html
+
+
+def test_render_quote_v2_accepts_empty_nothing_payable() -> None:
+    payload = quote_request_v2()
+    quote = payload["quote"]
+    assert isinstance(quote, dict)
+    quote.update(commercial_groups=[], total_usd="0.00", incoterm="DDP")
+
+    response = post_render(payload)
+
+    assert response.status_code == 200
+    request = RenderRequest.model_validate(payload)
+    html = quote_html(request)
+    assert "Nenhuma cobran&ccedil;a se aplica a esta cota&ccedil;&atilde;o." in html
+    assert '<div class="total">Total: USD 0,00</div>' in html
+    assert "Subtotal:" not in html
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("lines", []),
+        ("warnings", []),
+        ("assumptions", []),
+        ("total_brl", "0"),
+        ("overall_confidence", "0.9"),
+    ],
+)
+def test_render_quote_v2_rejects_internal_wire_fields(
+    field: str, value: object
+) -> None:
+    payload = quote_request_v2()
+    quote = payload["quote"]
+    assert isinstance(quote, dict)
+    quote[field] = value
+
+    response = post_render(payload)
+
+    assert response.status_code == 422
+    assert response.json() == {"error": "invalid_render_request"}
+
+
+def test_render_quote_v2_rejects_legacy_or_noncanonical_amounts() -> None:
+    legacy_amount = quote_request_v2()
+    quote = legacy_amount["quote"]
+    assert isinstance(quote, dict)
+    groups = quote["commercial_groups"]
+    assert isinstance(groups, list)
+    group = groups[0]
+    assert isinstance(group, dict)
+    group["sell_original"] = group.pop("sell_amount")
+
+    non_usd = quote_request_v2()
+    quote = non_usd["quote"]
+    assert isinstance(quote, dict)
+    groups = quote["commercial_groups"]
+    assert isinstance(groups, list)
+    group = groups[0]
+    assert isinstance(group, dict)
+    group["currency"] = "EUR"
+
+    out_of_order = quote_request_v2()
+    quote = out_of_order["quote"]
+    assert isinstance(quote, dict)
+    groups = quote["commercial_groups"]
+    assert isinstance(groups, list)
+    groups.reverse()
+
+    missing_total = quote_request_v2()
+    quote = missing_total["quote"]
+    assert isinstance(quote, dict)
+    del quote["total_usd"]
+
+    for body in (legacy_amount, non_usd, out_of_order, missing_total):
+        response = post_render(body)
+        assert response.status_code == 422
+        assert response.json() == {"error": "invalid_render_request"}
 
 
 def test_render_quote_accepts_empty_pinned_prices() -> None:

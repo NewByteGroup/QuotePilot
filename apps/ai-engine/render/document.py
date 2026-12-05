@@ -52,6 +52,7 @@ def quote_html(request: RenderRequest) -> str:
     return _TEMPLATES.get_template("quote.html").render(
         quote=request.quote.model_dump(
             include={
+                "pricing_envelope_version",
                 "quote_number",
                 "version",
                 "quote_date",
@@ -63,6 +64,7 @@ def quote_html(request: RenderRequest) -> str:
                 "dest_locode",
                 "equipment_or_unit",
                 "commercial_groups",
+                "total_usd",
             }
         ),
         org=request.org,

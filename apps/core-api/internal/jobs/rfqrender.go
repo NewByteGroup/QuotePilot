@@ -181,6 +181,10 @@ func (w *RfqRenderWorker) assemble(ctx context.Context, tx pgx.Tx, args RenderAr
 	if err != nil {
 		return nil, drift("pricing_result_json on %s: %s", q.ID, err)
 	}
+	if doc.envelopeVersion == aiengine.RenderEnvelopeVersion2 &&
+		(!q.FinalPriceUSD.Valid || !q.FinalPriceUSD.Decimal.Equal(doc.totalUSD)) {
+		return nil, drift("quote %s final_price_usd does not match the pinned envelope total", q.ID)
+	}
 	ship, err := w.loadShipment(ctx, tx, q.RfqID)
 	if err != nil {
 		return nil, err // already classified (drift or transient)
@@ -208,20 +212,25 @@ func (w *RfqRenderWorker) assemble(ctx context.Context, tx pgx.Tx, args RenderAr
 // empty warnings/assumptions/flags.
 func requestQuote(q renderQuote, lines []aiengine.RenderLine, ship renderShipment, doc renderPricingDocument) aiengine.RenderQuoteData {
 	rq := aiengine.RenderQuoteData{
-		QuoteNumber:       q.QuoteNumber,
-		Version:           q.Version,
-		Modal:             ship.modal,
-		Direction:         ship.direction,
-		Incoterm:          ship.incoterm,
-		OriginLOCODE:      ship.origin,
-		DestLOCODE:        ship.dest,
-		EquipmentOrUnit:   ship.equipment,
-		Lines:             lines,
-		TotalBRL:          q.FinalPriceBRL,
-		OverallConfidence: q.OverallConfidence,
-		Warnings:          doc.warnings,
-		Assumptions:       doc.assumptions,
-		CommercialGroups:  doc.groups,
+		PricingEnvelopeVersion: doc.envelopeVersion,
+		QuoteNumber:            q.QuoteNumber,
+		Version:                q.Version,
+		Modal:                  ship.modal,
+		Direction:              ship.direction,
+		Incoterm:               ship.incoterm,
+		OriginLOCODE:           ship.origin,
+		DestLOCODE:             ship.dest,
+		EquipmentOrUnit:        ship.equipment,
+		CommercialGroups:       doc.groups,
+	}
+	if doc.envelopeVersion == aiengine.RenderEnvelopeVersion2 {
+		rq.TotalUSD = doc.totalUSD
+	} else {
+		rq.Lines = lines
+		rq.TotalBRL = q.FinalPriceBRL
+		rq.OverallConfidence = q.OverallConfidence
+		rq.Warnings = doc.warnings
+		rq.Assumptions = doc.assumptions
 	}
 	if q.QuoteDate != nil {
 		rq.QuoteDate = q.QuoteDate.Format(isoDate)
@@ -399,6 +408,7 @@ type renderQuote struct {
 	Version           int
 	QuoteDate         *time.Time
 	FinalPriceBRL     decimal.Decimal
+	FinalPriceUSD     decimal.NullDecimal
 	OverallConfidence decimal.Decimal
 	PricingJSON       []byte
 	PdfKey            *string
@@ -411,11 +421,11 @@ func lockRenderQuote(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) (renderQ
 	var q renderQuote
 	err := tx.QueryRow(ctx, `
 		SELECT id, rfq_id, status::text, quote_number, version, quote_date,
-		       final_price_brl, overall_confidence,
+		       final_price_brl, final_price_usd, overall_confidence,
 		       coalesce(pricing_result_json::text,''), pdf_storage_key
 		FROM app.quotes WHERE id = $1 FOR UPDATE`, quoteID).
 		Scan(&q.ID, &q.RfqID, &q.Status, &q.QuoteNumber, &q.Version, &q.QuoteDate,
-			&q.FinalPriceBRL, &q.OverallConfidence, &q.PricingJSON, &q.PdfKey)
+			&q.FinalPriceBRL, &q.FinalPriceUSD, &q.OverallConfidence, &q.PricingJSON, &q.PdfKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return renderQuote{}, false, nil
 	}
