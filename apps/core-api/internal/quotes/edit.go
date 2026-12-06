@@ -259,6 +259,11 @@ func (e *Endpoints) edit(
 				return nil
 			}
 			sellEdits[i] = ed.amount
+			// Audit key rename (USD-canonical edit): quote.edited line
+			// metadata used currency/sell_before/sell_after; it now carries
+			// original_currency/original_amount/sell_before_usd/
+			// sell_after_usd. Audit rows written before this change keep the
+			// old keys, so consumers must accept both shapes.
 			auditLines = append(auditLines, map[string]any{
 				"line_item_id":      ed.lineItemID.String(),
 				"sort_order":        i,

@@ -169,7 +169,9 @@ func unspreadPTAXPins(applied []pricing.FXApplied) (map[string]decimal.Decimal, 
 // therefore the pivot-combined effective USD-per-source-unit multiplier:
 // numerator / unspread PTAX USD, rounded only because numeric(10,6)
 // cannot hold more precision. It is provenance and must never feed
-// pricing; fx_rates_applied_json carries the two-legged truth.
+// pricing; on v2 rows the column is therefore USD per source unit (6 dp),
+// while v1 rows hold BRL per source unit and only the envelope version in
+// the blob tells them apart. fx_rates_applied_json carries the two-legged truth.
 func persistedLineFXRate(line pricing.Line, applied []pricing.FXApplied) (decimal.Decimal, error) {
 	pins, ok := unspreadPTAXPins(applied)
 	if !ok {

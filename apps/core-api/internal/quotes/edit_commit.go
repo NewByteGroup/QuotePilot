@@ -154,6 +154,10 @@ func insertEditedLines(
 		if !old.costUSD.Decimal.Equal(lines[i].CostUSD) {
 			return fmt.Errorf("quotes: edit: line %d cost_amount_usd drifted from the envelope", i)
 		}
+		// fx_rate_used is copied verbatim from the v2 source row: it is the
+		// pivot-combined USD per source unit (6 dp), unlike v1 rows where
+		// the column holds BRL per source unit. Provenance only; never an
+		// input to pricing (see persistedLineFXRate in internal/jobs).
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO app.quote_line_items
 				(organization_id, quote_id, sort_order, category, description,
