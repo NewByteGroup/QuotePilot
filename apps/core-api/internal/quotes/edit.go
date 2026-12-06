@@ -139,7 +139,16 @@ const (
 	kindEditSuperseded
 	kindEditNotDraft
 	kindEditInvalid
+	// kindEditLegacyEnvelope is the envelope v1 refusal. It answers the
+	// same 422 validation_failed code as kindEditInvalid (the error enum
+	// lives in packages/contracts and is not extended here) but carries
+	// its own message so the UI can offer "reprocess" instead of "fix the
+	// amount". Existing v1 drafts can no longer be edited.
+	kindEditLegacyEnvelope
 )
+
+// editLegacyEnvelopeMessage is the contextual copy for kindEditLegacyEnvelope.
+const editLegacyEnvelopeMessage = "this quote was priced under the legacy envelope and cannot be edited — reprocess the RFQ to create a USD-canonical version"
 
 // editOutcome carries the decision plus the created version's identity
 // the 201 body needs.
@@ -267,9 +276,10 @@ func (e *Endpoints) edit(
 		if errors.Is(err, pricing.ErrLegacyEnvelopeEdit) {
 			// Envelope v1 versions are immutable history under the USD
 			// contract. The endpoint maps the engine's typed refusal to the
-			// contract's validation_failed 422 so L4 can render it as a
-			// user-correctable state instead of a server failure.
-			out = editOutcome{kind: kindEditInvalid}
+			// contract's validation_failed 422 with its own message so L4
+			// can render it as a user-correctable state ("reprocess")
+			// instead of a server failure or a bad-amount error.
+			out = editOutcome{kind: kindEditLegacyEnvelope}
 			return nil
 		}
 		if err != nil {
@@ -355,6 +365,12 @@ func (o editOutcome) response() authapi.EditQuoteResponseObject {
 	case kindEditInvalid:
 		return authapi.EditQuote422JSONResponse{
 			UnprocessableEntityJSONResponse: authapi.UnprocessableEntityJSONResponse(authapi.NewError(authapi.ErrorCodeValidationFailed)),
+		}
+	case kindEditLegacyEnvelope:
+		body := authapi.NewError(authapi.ErrorCodeValidationFailed)
+		body.Message = editLegacyEnvelopeMessage
+		return authapi.EditQuote422JSONResponse{
+			UnprocessableEntityJSONResponse: authapi.UnprocessableEntityJSONResponse(body),
 		}
 	}
 	return authapi.EditQuote500JSONResponse{
