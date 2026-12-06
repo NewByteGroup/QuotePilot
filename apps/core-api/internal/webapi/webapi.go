@@ -152,13 +152,14 @@ func decodePricing(raw []byte) (pricing.Output, error) {
 	return out, nil
 }
 
-// sellTotal is the customer-facing money rollup behind both
-// estimatedTotal and proposalTotal: the summed sell of every group priced
-// in the freight group's currency (the customer's freight currency — the
-// mock contract's single displayed total). Without a freight group the
-// first group's currency leads; an empty group list reports ok=false so
-// the caller can emit null instead of a fabricated zero.
-func sellTotal(groups []pricing.GroupTotal) (decimal.Decimal, string, bool) {
+// sellTotalV1 is the frozen v1 compatibility rollup behind v1
+// estimatedTotal/proposalTotal: the summed sell of every group priced in
+// the freight group's currency. It is deliberately not the v2 total — that
+// lossy mixed-currency rule is superseded by the canonical USD totals and
+// the transitional BRL materialization. Without a freight group the first
+// group's currency leads; an empty group list reports ok=false so the
+// caller can emit null instead of a fabricated zero.
+func sellTotalV1(groups []pricing.GroupTotal) (decimal.Decimal, string, bool) {
 	if len(groups) == 0 {
 		return decimal.Zero, "", false
 	}

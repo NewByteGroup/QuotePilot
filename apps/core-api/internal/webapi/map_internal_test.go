@@ -99,25 +99,25 @@ func TestApplySLA(t *testing.T) {
 	assert.True(t, item.SLAAtRisk, "overdue stays flagged")
 }
 
-// TestSellTotal: the freight group's currency leads; same-currency
-// groups sum; empty reports not-ok so callers emit null.
-func TestSellTotal(t *testing.T) {
+// TestSellTotalV1: the frozen v1 freight-currency rollup leads;
+// same-currency groups sum; empty reports not-ok so callers emit null.
+func TestSellTotalV1(t *testing.T) {
 	groups := []pricing.GroupTotal{
 		{Group: pricing.GroupLocalFees, Currency: "BRL", Sell: decimal.NewFromInt(575)},
 		{Group: pricing.GroupInternationalFreight, Currency: "USD", Sell: decimal.NewFromInt(2070)},
 		{Group: pricing.GroupServiceTaxes, Currency: "USD", Sell: decimal.NewFromInt(200)},
 	}
-	total, currency, ok := sellTotal(groups)
+	total, currency, ok := sellTotalV1(groups)
 	require.True(t, ok)
 	assert.Equal(t, "USD", currency, "the freight group's currency leads")
 	assert.True(t, decimal.NewFromInt(2270).Equal(total), "USD groups sum; the BRL fees do not blend")
 
-	total, currency, ok = sellTotal(groups[:1])
+	total, currency, ok = sellTotalV1(groups[:1])
 	require.True(t, ok)
 	assert.Equal(t, "BRL", currency, "with no freight group the first currency leads")
 	assert.True(t, decimal.NewFromInt(575).Equal(total))
 
-	_, _, ok = sellTotal(nil)
+	_, _, ok = sellTotalV1(nil)
 	assert.False(t, ok, "no groups → no honest total")
 }
 

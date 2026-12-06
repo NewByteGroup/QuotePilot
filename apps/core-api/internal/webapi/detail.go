@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,10 +30,11 @@ type detailRow struct {
 }
 
 // quoteRow is the latest version's audit slice: its id — the approve
-// path's parameter — the margin triplet the composition reports and the
-// pinned engine output the sections/fx come from. version, status,
-// approvedAt, sentMessageID and pdfKey feed the approval block (issue
-// #120): the version handle, the readiness decision and the send state.
+// path's parameter — the legacy BRL margin triplet, the nullable canonical
+// USD totals the composition reports and the pinned engine output the
+// sections/fx come from. version, status, approvedAt, sentMessageID and
+// pdfKey feed the approval block (issue #120): the version handle, the
+// readiness decision and the send state.
 type quoteRow struct {
 	id            uuid.UUID
 	version       int
@@ -45,6 +45,8 @@ type quoteRow struct {
 	targetMargin  decimal.Decimal
 	totalCost     decimal.Decimal
 	finalPrice    decimal.Decimal
+	totalCostUSD  decimal.NullDecimal
+	finalPriceUSD decimal.NullDecimal
 	overallConf   decimal.Decimal
 	pricingJSON   []byte
 }
@@ -170,12 +172,13 @@ func loadLatestQuote(ctx context.Context, tx pgx.Tx, rfqID uuid.UUID) (quoteRow,
 	err := tx.QueryRow(ctx, `
 		SELECT id, version, status::text, approved_at, sent_outbound_message_id,
 		       pdf_storage_key, target_margin, total_cost_brl, final_price_brl,
-		       overall_confidence, pricing_result_json
+		       total_cost_usd, final_price_usd, overall_confidence, pricing_result_json
 		FROM app.quotes
 		WHERE rfq_id = $1
 		ORDER BY version DESC LIMIT 1`, rfqID).
 		Scan(&q.id, &q.version, &q.status, &q.approvedAt, &q.sentMessageID,
-			&q.pdfKey, &q.targetMargin, &q.totalCost, &q.finalPrice, &q.overallConf, &q.pricingJSON)
+			&q.pdfKey, &q.targetMargin, &q.totalCost, &q.finalPrice,
+			&q.totalCostUSD, &q.finalPriceUSD, &q.overallConf, &q.pricingJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return quoteRow{}, false, nil
 	}
@@ -192,6 +195,7 @@ func loadLatestQuote(ctx context.Context, tx pgx.Tx, rfqID uuid.UUID) (quoteRow,
 func mapDetailQuote(rfq detailRow, quote quoteRow, now time.Time) (authapi.InboxQuote, error) {
 	row := rfq.inboxRow
 	row.pricingJSON = quote.pricingJSON
+	row.finalPriceUSD = quote.finalPriceUSD
 	if quote.id != uuid.Nil {
 		row.quoteVersionID = &quote.id
 	}
@@ -297,182 +301,4 @@ func extractionList(raw []byte) ([]authapi.ExtractedField, error) {
 		})
 	}
 	return out, nil
-}
-
-// priceComposition folds the quote row and the pinned output into the
-// contract block. Money rides as decimal strings straight off the engine
-// output — nothing re-rounds here.
-func (e *Endpoints) priceComposition(ctx context.Context, tx pgx.Tx, q quoteRow, out pricing.Output) (authapi.PriceComposition, error) {
-	lineIDs, err := loadLineItemIDs(ctx, tx, q.id)
-	if err != nil {
-		return authapi.PriceComposition{}, err
-	}
-	comp := authapi.PriceComposition{
-		Sections:                 priceSections(out, lineIDs),
-		TotalCost:                authapi.Money{Amount: q.totalCost.String(), Currency: "BRL"},
-		MarginPercent:            q.targetMargin.Mul(decimal.NewFromInt(100)).StringFixed(2),
-		Margin:                   authapi.Money{Amount: q.finalPrice.Sub(q.totalCost).String(), Currency: "BRL"},
-		ConfidencePercent:        int(q.overallConf.Mul(decimal.NewFromInt(100)).Round(0).IntPart()),
-		Fx:                       appliedFx(out),
-		UsdDisplay:               usdDisplayFor(out.QuoteUSDDisplay()),
-		RecalcFxThresholdPercent: recalcFxThresholdPercent,
-	}
-	if total, currency, ok := sellTotal(out.Groups); ok {
-		comp.ProposalTotal = authapi.Money{Amount: total.String(), Currency: currency}
-	} else {
-		// A priced quote with no groups has no customer currency to name —
-		// the BRL figure is the honest total then.
-		comp.ProposalTotal = authapi.Money{Amount: q.finalPrice.String(), Currency: "BRL"}
-	}
-	if err := e.fillValidity(ctx, tx, &comp); err != nil {
-		return comp, err
-	}
-	return comp, nil
-}
-
-// fillValidity stamps validityHours off the org's catch-all
-// pricing_rules row (quote_validity_days × 24); the 7-day column default
-// is the fallback when no 'ALL' rule exists.
-func (e *Endpoints) fillValidity(ctx context.Context, tx pgx.Tx, comp *authapi.PriceComposition) error {
-	return tx.QueryRow(ctx, `
-		SELECT coalesce(max(quote_validity_days), 7) * 24
-		FROM app.pricing_rules
-		WHERE modal = 'ALL' AND origin_locode IS NULL AND dest_locode IS NULL`).
-		Scan(&comp.ValidityHours)
-}
-
-// priceSectionTitles is the PT-BR title the mock's audit view shows per
-// payload group — the enum values stay English in the contract data.
-var priceSectionTitles = map[pricing.PayloadGroup]string{
-	pricing.GroupInternationalFreight: "Frete internacional",
-	pricing.GroupLocalFees:            "Taxas locais",
-	pricing.GroupServiceTaxes:         "Serviços e impostos",
-}
-
-// loadLineItemIDs reads the persisted line rows of one quote version in
-// sort order — the ids POST /quotes/{id}/edit takes. Index i of the
-// result is line i of the pricing output; the two lists are written
-// together, so a length mismatch is contract drift and leaves the ids
-// null rather than mislabeling a line.
-func loadLineItemIDs(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT id FROM app.quote_line_items WHERE quote_id = $1 ORDER BY sort_order`, quoteID)
-	if err != nil {
-		return nil, fmt.Errorf("webapi: detail: line items on %s: %w", quoteID, err)
-	}
-	ids := []uuid.UUID{}
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("webapi: detail: scan line item on %s: %w", quoteID, err)
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	return ids, rows.Err()
-}
-
-// priceSections emits one section per distinct payload group in engine
-// order: out.Groups is a per-(group, currency) total, so a group priced
-// in several currencies appears once and its lines sit in the same
-// section — each PriceItem.Amount carries its own Currency. The
-// description labels, the charge code details, and each line's
-// original-currency sell are the items. lineIDs carries the persisted
-// line ids for the same version — each item's edit handle (issue #122).
-func priceSections(out pricing.Output, lineIDs []uuid.UUID) []authapi.PriceSection {
-	display := out.QuoteUSDDisplay()
-	sections := make([]authapi.PriceSection, 0, len(out.Groups))
-	seen := make(map[pricing.PayloadGroup]bool, len(out.Groups))
-	for _, g := range out.Groups {
-		if seen[g.Group] {
-			continue
-		}
-		seen[g.Group] = true
-		title, ok := priceSectionTitles[g.Group]
-		if !ok {
-			title = humanizeField(strings.ToLower(string(g.Group)))
-		}
-		sections = append(sections, authapi.PriceSection{
-			Title: title,
-			Items: priceItems(out.Lines, g.Group, display, lineIDs),
-		})
-	}
-	return sections
-}
-
-// priceItems filters the lines of one group into contract items. inferred
-// is always false — engine lines are computed, never assumed; the
-// extraction list carries the inference flags.
-func priceItems(lines []pricing.Line, group pricing.PayloadGroup, display *pricing.USDDisplay, lineIDs []uuid.UUID) []authapi.PriceItem {
-	items := []authapi.PriceItem{}
-	for i, l := range lines {
-		if l.Group != group {
-			continue
-		}
-		item := authapi.PriceItem{
-			Label: l.Description,
-			Amount: authapi.Money{
-				Amount:   l.SellOriginal.String(),
-				Currency: l.Currency,
-			},
-		}
-		if i < len(lineIDs) {
-			id := openapi_types.UUID(lineIDs[i])
-			item.LineItemID = &id
-		}
-		if l.ChargeCode != "" {
-			detail := l.ChargeCode
-			item.Detail = &detail
-		}
-		if display != nil {
-			amount := usdMoney(display.SellLines[i])
-			item.UsdAmount = &amount
-		}
-		items = append(items, item)
-	}
-	return items
-}
-
-func usdDisplayFor(display *pricing.USDDisplay) *authapi.UsdDisplay {
-	if display == nil {
-		return nil
-	}
-	rates := make([]authapi.UsdDisplayRate, 0, len(display.Rates))
-	for _, rate := range display.Rates {
-		rates = append(rates, authapi.UsdDisplayRate{
-			Source:   authapi.UsdDisplayRateSourcePTAX,
-			Currency: rate.Currency,
-			RateDate: openapi_types.Date{Time: rate.Date},
-			Rate:     rate.Rate.String(),
-		})
-	}
-	return &authapi.UsdDisplay{
-		TotalCost:     usdMoney(display.TotalCost),
-		ProposalTotal: usdMoney(display.ProposalTotal),
-		Margin:        usdMoney(display.Margin),
-		Rates:         rates,
-	}
-}
-
-// appliedFx renders the first applied rate — deduped and sorted by the
-// engine, so index 0 is the canonical display. The label is source +
-// currency (v1 keeps the raw source keys; the mock's "dólar armador" is
-// display polish a later pass owns). Rate is the rate the engine actually
-// applied — base × (1 + spread), the spread being fractional — while
-// ReferenceRate is the pinned base itself, labelled by its real source:
-// Source is the controlled CARRIER/PTAX/CUSTOMS enum (a PTAX row
-// literally is the PTAX reference; a CARRIER row is the carrier's base).
-func appliedFx(out pricing.Output) *authapi.AppliedFxRate {
-	if len(out.FXApplied) == 0 {
-		return nil
-	}
-	f := out.FXApplied[0]
-	applied := f.Rate.Mul(decimal.NewFromInt(1).Add(f.Spread))
-	return &authapi.AppliedFxRate{
-		Label:          f.Source + " " + f.Currency,
-		Rate:           applied.String(),
-		ReferenceLabel: f.Source,
-		ReferenceRate:  f.Rate.String(),
-	}
 }

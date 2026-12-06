@@ -6,6 +6,7 @@ package webapi
 // identical between the two responses.
 import (
 	"fmt"
+	"log/slog"
 	"sort"
 	"time"
 	"unicode"
@@ -15,12 +16,13 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/auth/authapi"
+	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/pricing"
 )
 
 // inboxRow is the slice of app.rfq_requests — plus the latest quote
-// version's id and pricing blob — that one InboxQuote maps from.
-// pricingJSON and quoteVersionID are nil while no priced version exists;
-// extraction likewise before stage 3.
+// version's id, canonical total and pricing blob — that one InboxQuote maps
+// from. pricingJSON, finalPriceUSD and quoteVersionID are absent while no
+// priced version exists; extraction likewise before stage 3.
 type inboxRow struct {
 	id             uuid.UUID
 	rfqNumber      int
@@ -30,6 +32,7 @@ type inboxRow struct {
 	receivedAt     time.Time
 	extraction     []byte
 	confidence     decimal.NullDecimal
+	finalPriceUSD  decimal.NullDecimal
 	pricingJSON    []byte
 	quoteVersionID *uuid.UUID
 }
@@ -92,9 +95,10 @@ func usdMoney(amount decimal.Decimal) authapi.Money {
 	return authapi.Money{Amount: amount.StringFixed(2), Currency: "USD"}
 }
 
-// itemFromPricing fills estimatedTotal off the latest version's pinned
-// output — the same sellTotal proposalTotal uses on the detail route, so
-// the list figure and the audit figure can never disagree.
+// itemFromPricing fills the pricing read aid and totals off the latest
+// version. v2 reads its canonical total from the dual-written SQL column —
+// never a live conversion — while v1 keeps the pinned #107 projection and
+// the frozen per-currency estimatedTotal compatibility rollup.
 func itemFromPricing(item *authapi.InboxQuote, r inboxRow) error {
 	if len(r.pricingJSON) == 0 {
 		return nil
@@ -103,16 +107,38 @@ func itemFromPricing(item *authapi.InboxQuote, r inboxRow) error {
 	if err != nil {
 		return fmt.Errorf("webapi: pricing on rfq %s: %w", r.id, err)
 	}
+	version := authapi.InboxQuotePricingEnvelopeVersion(out.EnvelopeVersion)
+	item.PricingEnvelopeVersion = &version
+	if out.EnvelopeVersion == pricing.EnvelopeVersion2 {
+		applyCanonicalInboxTotal(item, r.id, r.finalPriceUSD)
+		return nil
+	}
 	if display := out.QuoteUSDDisplay(); display != nil {
 		total := usdMoney(display.ProposalTotal)
 		item.UsdTotal = &total
 	}
-	total, currency, ok := sellTotal(out.Groups)
+	total, currency, ok := sellTotalV1(out.Groups)
 	if !ok {
 		return nil
 	}
 	item.EstimatedTotal = &authapi.Money{Amount: total.String(), Currency: currency}
 	return nil
+}
+
+// applyCanonicalInboxTotal serves final_price_usd as both the primary USD
+// total and the legacy estimatedTotal mirror. A NULL column is the
+// transition-era absence state and omits both nullable reads rather than
+// falling back to a second source of truth.
+func applyCanonicalInboxTotal(item *authapi.InboxQuote, rfqID uuid.UUID, finalPriceUSD decimal.NullDecimal) {
+	if !finalPriceUSD.Valid {
+		// v2 always dual-writes final_price_usd; NULL is write-path drift.
+		slog.Warn("webapi: v2 rfq has NULL final_price_usd; omitting USD total", "rfq_id", rfqID)
+		return
+	}
+	total := usdMoney(finalPriceUSD.Decimal)
+	legacy := total
+	item.UsdTotal = &total
+	item.EstimatedTotal = &legacy
 }
 
 // applySLA stamps the response deadline: sent quotes leave slaDueAt null

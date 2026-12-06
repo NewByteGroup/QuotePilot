@@ -50,13 +50,15 @@ func (e *Endpoints) editStamp(
 		INSERT INTO app.quotes
 			(organization_id, rfq_id, quote_number, version, status,
 			 quote_date, priced_at, inputs_hash, carrier_offer_id, cargo_cif_brl,
-			 total_cost_brl, target_margin, final_price_brl, fx_rates_applied_json,
+			 cargo_cif_usd, total_cost_brl, total_cost_usd, target_margin,
+			 final_price_brl, final_price_usd, fx_rates_applied_json,
 			 overall_confidence, pricing_result_json)
-		VALUES ($1,$2,$3,$4,'DRAFT',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+		VALUES ($1,$2,$3,$4,'DRAFT',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 		RETURNING id`,
 		orgID, q.rfqID, number, version,
-		q.quoteDate, q.pricedAt, q.inputsHash, q.offerID, q.cifBRL,
-		repriced.TotalCostBRL, q.margin, repriced.FinalPriceBRL, q.fxJSON,
+		q.quoteDate, q.pricedAt, q.inputsHash, q.offerID, q.cifBRL, q.cifUSD,
+		repriced.TotalCostBRL, repriced.TotalCostUSD, q.margin,
+		repriced.FinalPriceBRL, repriced.FinalPriceUSD, q.fxJSON,
 		q.confidence, pricingJSON).Scan(&newID)
 	if err != nil {
 		return fmt.Errorf("quotes: edit: insert version: %w", err)
@@ -129,8 +131,11 @@ func editNumberYear(q editQuoteRow) int {
 }
 
 // insertEditedLines copies the locked version's rows onto the new
-// version — every pin and cost verbatim, sell_amount_brl and flags from
-// the repriced engine lines (MANUAL_EDIT marks the substituted ones).
+// version — every pin and cost verbatim, sell amounts and flags from the
+// repriced engine lines (MANUAL_EDIT marks the substituted ones). The
+// row's cost_amount_usd is read as dual-write provenance and must agree
+// with the canonical envelope; drift fails the edit rather than copying
+// two different truths into the new version.
 func insertEditedLines(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -143,18 +148,26 @@ func insertEditedLines(
 		if err != nil {
 			return fmt.Errorf("quotes: edit: flags on line %d: %w", i, err)
 		}
+		if !old.costUSD.Valid {
+			return fmt.Errorf("quotes: edit: line %d has no cost_amount_usd", i)
+		}
+		if !old.costUSD.Decimal.Equal(lines[i].CostUSD) {
+			return fmt.Errorf("quotes: edit: line %d cost_amount_usd drifted from the envelope", i)
+		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO app.quote_line_items
 				(organization_id, quote_id, sort_order, category, description,
 				 source_type, private_tariff_id, public_snapshot_id, carrier_offer_id,
 				 original_currency, original_amount, fx_rate_used,
-				 cost_amount_brl, sell_amount_brl, line_confidence, flags)
+				 cost_amount_brl, cost_amount_usd, sell_amount_brl, sell_amount_usd,
+				 line_confidence, flags)
 			VALUES ($1,$2,$3,$4::app.quote_line_category,$5,$6::app.line_source_type,
-			        $7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+			        $7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 			org, quoteID, i, old.category, old.desc,
 			old.sourceType, old.tariffID, old.snapshotID, old.offerID,
 			old.currency, old.origAmount, old.fxRate,
-			old.costBRL, lines[i].SellBRL, old.confidence, flags); err != nil {
+			old.costBRL, lines[i].CostUSD, lines[i].SellBRL, lines[i].SellUSD,
+			old.confidence, flags); err != nil {
 			return fmt.Errorf("quotes: edit: insert line %d: %w", i, err)
 		}
 	}
