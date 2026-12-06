@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/shopspring/decimal"
 
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/auth/authapi"
 	"github.com/NewByteGroup/QuotePilot/apps/core-api/internal/jobs"
@@ -88,6 +89,15 @@ type approveOutcome struct {
 	status     string
 	approvedAt time.Time
 	approvedBy uuid.UUID
+	usd        approveUSD
+}
+
+// approveUSD is the nullable canonical money trio the approval response
+// exposes. Every pointer stays nil together on transition-era v1 rows.
+type approveUSD struct {
+	totalCost *authapi.Money
+	final     *authapi.Money
+	margin    *authapi.Money
 }
 
 // quoteRow is the slice of app.quotes the decision reads — locked FOR
@@ -95,17 +105,19 @@ type approveOutcome struct {
 // pair rides along because both actions read them: approve must refuse a
 // REJECTED version outright, and reject's idempotent no-op returns them.
 type quoteRow struct {
-	id          uuid.UUID
-	rfqID       uuid.UUID
-	status      string
-	quoteNumber string
-	version     int
-	approvedAt  *time.Time
-	approvedBy  *uuid.UUID
-	rejectedAt  *time.Time
-	rejectedBy  *uuid.UUID
-	pdfKey      *string
-	pricingJSON []byte
+	id           uuid.UUID
+	rfqID        uuid.UUID
+	status       string
+	quoteNumber  string
+	version      int
+	approvedAt   *time.Time
+	approvedBy   *uuid.UUID
+	rejectedAt   *time.Time
+	rejectedBy   *uuid.UUID
+	pdfKey       *string
+	pricingJSON  []byte
+	totalCostUSD decimal.NullDecimal
+	finalUSD     decimal.NullDecimal
 }
 
 // approve runs the whole Approval contract inside one InTenantTx: lock →
@@ -149,6 +161,7 @@ func (e *Endpoints) approve(
 				status:     q.status,
 				approvedAt: *q.approvedAt,
 				approvedBy: *q.approvedBy,
+				usd:        q.approveUSD(),
 			}
 			return nil
 		}
@@ -187,15 +200,34 @@ func lockQuote(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) (quoteRow, boo
 		SELECT id, rfq_id, status::text, quote_number, version,
 		       approved_at, approved_by_user_id,
 		       rejected_at, rejected_by_user_id, pdf_storage_key,
-		       pricing_result_json
+		       pricing_result_json, total_cost_usd, final_price_usd
 		FROM app.quotes WHERE id = $1 FOR UPDATE`, quoteID).
 		Scan(&q.id, &q.rfqID, &q.status, &q.quoteNumber, &q.version,
 			&q.approvedAt, &q.approvedBy,
-			&q.rejectedAt, &q.rejectedBy, &q.pdfKey, &q.pricingJSON)
+			&q.rejectedAt, &q.rejectedBy, &q.pdfKey, &q.pricingJSON,
+			&q.totalCostUSD, &q.finalUSD)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return quoteRow{}, false, nil
 	}
 	return q, err == nil, err
+}
+
+// approveUSD projects the dual-written columns into the response. NULLs
+// mean a transition-era v1 row and stay absent together; when both totals
+// exist, the margin is arithmetic on the same version — never a decode of
+// a second source or a live conversion.
+func (q quoteRow) approveUSD() approveUSD {
+	if !q.totalCostUSD.Valid || !q.finalUSD.Valid {
+		return approveUSD{}
+	}
+	money := func(d decimal.Decimal) *authapi.Money {
+		return &authapi.Money{Amount: d.StringFixed(2), Currency: "USD"}
+	}
+	return approveUSD{
+		totalCost: money(q.totalCostUSD.Decimal),
+		final:     money(q.finalUSD.Decimal),
+		margin:    money(q.finalUSD.Decimal.Sub(q.totalCostUSD.Decimal)),
+	}
 }
 
 // negativeMargin decodes the pinned engine output and applies the hard
@@ -210,6 +242,8 @@ func negativeMargin(raw []byte) (bool, error) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return false, fmt.Errorf("decode: %w", err)
 	}
+	// Output.NegativeMargin is version-aware: envelope v2 compares the
+	// canonical USD totals, while v1 history keeps its BRL comparison.
 	return out.NegativeMargin(), nil
 }
 
@@ -251,6 +285,7 @@ func (e *Endpoints) stamp(
 		status:     q.status,
 		approvedAt: approvedAt,
 		approvedBy: userID,
+		usd:        q.approveUSD(),
 	}
 	return nil
 }
@@ -281,6 +316,9 @@ func (o approveOutcome) response(quoteID uuid.UUID) authapi.ApproveQuoteResponse
 			Status:           authapi.QuoteStatus(o.status),
 			ApprovedAt:       o.approvedAt,
 			ApprovedByUserID: o.approvedBy.String(),
+			TotalCostUsd:     o.usd.totalCost,
+			FinalPriceUsd:    o.usd.final,
+			MarginUsd:        o.usd.margin,
 		}
 	case kindNotFound:
 		return authapi.ApproveQuote404JSONResponse{

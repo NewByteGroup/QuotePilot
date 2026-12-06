@@ -263,6 +263,39 @@ func TestEditUnauthenticated(t *testing.T) {
 	assert.Equal(t, 1, fresh.Version, "an unauthorized edit writes nothing")
 }
 
+// TestEditLegacyEnvelopeRefused: envelope v1 drafts are immutable
+// history. The pricing engine's typed refusal reaches the wire as the
+// contract's validation_failed 422, and the transaction writes nothing —
+// no supersede, no copied version, no audit, no render.
+func TestEditLegacyEnvelopeRefused(t *testing.T) {
+	db := testenv.Open(t)
+	rig := newEditRig(t, db)
+	org := uuid.New()
+	testenv.SeedOrganization(t, org, "edit-legacy")
+	user := seedUser(t)
+	seedMembership(t, org, user, platform.RoleOwner)
+	quote, lineIDs := seedEditQuote(t, db, org, seedRfq(t, db, org))
+	require.NoError(t, db.InTenantTx(context.Background(), org, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE app.quotes
+			SET pricing_result_json = '{"status":"COMPLETE","lines":[{},{}],"total_cost_brl":"100","final_price_brl":"110"}'::jsonb
+			WHERE id = $1`, quote)
+		return err
+	}))
+
+	rec := rig.postEdit(t, user, org, quote,
+		editBody([]map[string]any{lineEdit(lineIDs[0], "100.00")}, ""))
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	assert.JSONEq(t, `{"error":"validation_failed","message":"this quote was priced under the legacy envelope and cannot be edited — reprocess the RFQ to create a USD-canonical version"}`, rec.Body.String())
+
+	fresh := loadEditQuote(t, db, org, quote)
+	assert.Equal(t, "DRAFT", fresh.Status, "the v1 version is left untouched for reprocessing")
+	assert.Equal(t, 1, fresh.Version)
+	n, _ := auditRows(t, db, org, "quote.edited")
+	assert.Equal(t, 0, n, "a typed v1 refusal audits nothing")
+	assert.Equal(t, 0, renderJobs(t, db, quote), "no replacement render is staged")
+}
+
 // TestEditEditedVersionEditableAgain: the new DRAFT version is itself
 // editable — chained edits keep superseding the previous current
 // version (the analyst iterating on a quote).
@@ -301,7 +334,8 @@ func TestEditEditedVersionEditableAgain(t *testing.T) {
 	assert.Equal(t, "SUPERSEDED", mid.Status, "v2 retires when v3 lands")
 	latest := loadEditQuote(t, db, org, uuid.MustParse(v3.ID))
 	assert.Equal(t, "DRAFT", latest.Status)
-	assert.Equal(t, "7920.00", latest.FinalPrice, "final = 1400 x 5 + 920")
+	assert.Equal(t, "7800.00", latest.FinalPrice, "final BRL = 1400 x pinned 5 + 800")
+	assert.Equal(t, "1560.00", latest.FinalUSD, "final USD = 1400 + 160")
 
 	n, _ := auditRows(t, db, org, "quote.edited")
 	assert.Equal(t, 2, n, "each edit audits")

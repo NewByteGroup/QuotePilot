@@ -20,11 +20,12 @@ import (
 
 // edit.go — POST /quotes/{id}/edit (issue #122): the analyst's manual
 // sell correction. One InTenantTx locks the DRAFT version, substitutes
-// original-currency sells, writes version+1 as DRAFT off the same pins
+// canonical USD sells, writes version+1 as DRAFT off the same pins
 // (snapshot ids, FX rates, inputs), retires the locked version to
 // SUPERSEDED and audits quote.edited — the new version is unapproved and
 // unsent by construction: no approval stamp, no pdf_storage_key, no
-// send job.
+// send job. Envelope v1 is immutable history and is refused by the
+// pricing engine's typed legacy-envelope error.
 
 // editAmountPattern is LineSellEdit.amount's wire shape — digits plus an
 // optional fraction of at most minor-unit precision. The contract pins
@@ -66,8 +67,8 @@ func (e *Endpoints) EditQuote(
 }
 
 // lineEdit is one validated override: the parsed line id and the new
-// sell in the line's original currency (decimal — never a float, AGENTS
-// rule 5).
+// canonical USD sell (decimal — never a float, AGENTS rule 5). The
+// line's original currency is kept only as audit provenance.
 type lineEdit struct {
 	lineItemID uuid.UUID
 	amount     decimal.Decimal
@@ -138,7 +139,16 @@ const (
 	kindEditSuperseded
 	kindEditNotDraft
 	kindEditInvalid
+	// kindEditLegacyEnvelope is the envelope v1 refusal. It answers the
+	// same 422 validation_failed code as kindEditInvalid (the error enum
+	// lives in packages/contracts and is not extended here) but carries
+	// its own message so the UI can offer "reprocess" instead of "fix the
+	// amount". Existing v1 drafts can no longer be edited.
+	kindEditLegacyEnvelope
 )
+
+// editLegacyEnvelopeMessage is the contextual copy for kindEditLegacyEnvelope.
+const editLegacyEnvelopeMessage = "this quote was priced under the legacy envelope and cannot be edited — reprocess the RFQ to create a USD-canonical version"
 
 // editOutcome carries the decision plus the created version's identity
 // the 201 body needs.
@@ -163,6 +173,7 @@ type editQuoteRow struct {
 	inputsHash  *string
 	offerID     *uuid.UUID
 	cifBRL      decimal.NullDecimal
+	cifUSD      decimal.NullDecimal
 	margin      decimal.Decimal
 	fxJSON      []byte
 	confidence  decimal.Decimal
@@ -172,8 +183,10 @@ type editQuoteRow struct {
 }
 
 // editLineItem is one quote_line_items row the new version copies; its
-// sell_amount_brl and flags are the only fields the edit substitutes —
-// both come from the repriced engine line, so neither is carried here.
+// sell amounts and flags are the only fields the edit substitutes —
+// they come from the repriced engine line, so neither is carried here.
+// Costs are carried as row provenance and checked against the canonical
+// envelope before they are copied.
 type editLineItem struct {
 	id         uuid.UUID
 	category   string
@@ -186,6 +199,7 @@ type editLineItem struct {
 	origAmount decimal.Decimal
 	fxRate     decimal.Decimal
 	costBRL    decimal.Decimal
+	costUSD    decimal.NullDecimal
 	confidence decimal.Decimal
 }
 
@@ -245,12 +259,18 @@ func (e *Endpoints) edit(
 				return nil
 			}
 			sellEdits[i] = ed.amount
+			// Audit key rename (USD-canonical edit): quote.edited line
+			// metadata used currency/sell_before/sell_after; it now carries
+			// original_currency/original_amount/sell_before_usd/
+			// sell_after_usd. Audit rows written before this change keep the
+			// old keys, so consumers must accept both shapes.
 			auditLines = append(auditLines, map[string]any{
-				"line_item_id": ed.lineItemID.String(),
-				"sort_order":   i,
-				"currency":     lines[i].currency,
-				"sell_before":  stored.Lines[i].SellOriginal.String(),
-				"sell_after":   ed.amount.String(),
+				"line_item_id":      ed.lineItemID.String(),
+				"sort_order":        i,
+				"original_currency": lines[i].currency,
+				"original_amount":   lines[i].origAmount.String(),
+				"sell_before_usd":   stored.Lines[i].SellUSD.String(),
+				"sell_after_usd":    ed.amount.String(),
 			})
 		}
 		pricedAt := time.Time{}
@@ -258,6 +278,15 @@ func (e *Endpoints) edit(
 			pricedAt = *q.pricedAt
 		}
 		repriced, err := stored.ApplySellEdits(sellEdits, pricedAt)
+		if errors.Is(err, pricing.ErrLegacyEnvelopeEdit) {
+			// Envelope v1 versions are immutable history under the USD
+			// contract. The endpoint maps the engine's typed refusal to the
+			// contract's validation_failed 422 with its own message so L4
+			// can render it as a user-correctable state ("reprocess")
+			// instead of a server failure or a bad-amount error.
+			out = editOutcome{kind: kindEditLegacyEnvelope}
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("quotes: edit: reprice %s: %w", quoteID, err)
 		}
@@ -273,13 +302,13 @@ func lockEditQuote(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) (editQuote
 	err := tx.QueryRow(ctx, `
 		SELECT id, rfq_id, status::text, quote_number, version,
 		       quote_date, priced_at, inputs_hash, carrier_offer_id,
-		       cargo_cif_brl, target_margin,
+		       cargo_cif_brl, cargo_cif_usd, target_margin,
 		       fx_rates_applied_json, overall_confidence, pricing_result_json,
 		       approved_at, created_at
 		FROM app.quotes WHERE id = $1 FOR UPDATE`, quoteID).
 		Scan(&q.id, &q.rfqID, &q.status, &q.quoteNumber, &q.version,
 			&q.quoteDate, &q.pricedAt, &q.inputsHash, &q.offerID,
-			&q.cifBRL, &q.margin,
+			&q.cifBRL, &q.cifUSD, &q.margin,
 			&q.fxJSON, &q.confidence, &q.pricingJSON,
 			&q.approvedAt, &q.createdAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -296,7 +325,7 @@ func loadEditLines(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) ([]editLin
 		SELECT id, category::text, description, source_type::text,
 		       private_tariff_id, public_snapshot_id, carrier_offer_id,
 		       original_currency, original_amount, fx_rate_used,
-		       cost_amount_brl, line_confidence
+		       cost_amount_brl, cost_amount_usd, line_confidence
 		FROM app.quote_line_items
 		WHERE quote_id = $1 ORDER BY sort_order`, quoteID)
 	if err != nil {
@@ -307,7 +336,7 @@ func loadEditLines(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) ([]editLin
 		err := row.Scan(&l.id, &l.category, &l.desc, &l.sourceType,
 			&l.tariffID, &l.snapshotID, &l.offerID,
 			&l.currency, &l.origAmount, &l.fxRate,
-			&l.costBRL, &l.confidence)
+			&l.costBRL, &l.costUSD, &l.confidence)
 		return l, err
 	})
 	if err != nil {
@@ -341,6 +370,12 @@ func (o editOutcome) response() authapi.EditQuoteResponseObject {
 	case kindEditInvalid:
 		return authapi.EditQuote422JSONResponse{
 			UnprocessableEntityJSONResponse: authapi.UnprocessableEntityJSONResponse(authapi.NewError(authapi.ErrorCodeValidationFailed)),
+		}
+	case kindEditLegacyEnvelope:
+		body := authapi.NewError(authapi.ErrorCodeValidationFailed)
+		body.Message = editLegacyEnvelopeMessage
+		return authapi.EditQuote422JSONResponse{
+			UnprocessableEntityJSONResponse: authapi.UnprocessableEntityJSONResponse(body),
 		}
 	}
 	return authapi.EditQuote500JSONResponse{

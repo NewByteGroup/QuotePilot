@@ -205,16 +205,6 @@ func conversionFlags(pricedAt time.Time, rates ...FXRate) []string {
 	return nil
 }
 
-// staleFlag is retained for the v1 reader/test vocabulary. v2 uses
-// conversionFlags directly because a conversion has numerator and
-// denominator pins rather than one effective rate.
-func staleFlag(rate FXRate, quoteDate time.Time) []string {
-	if businessDaysBetween(rate.Date, quoteDate) > 1 {
-		return []string{FlagStaleFX}
-	}
-	return nil
-}
-
 // prevBusinessDay steps one business day back from d, skipping weekend
 // days only — holidays need a calendar the MVP does not have. Holiday
 // gaps are instead covered by the canonical window selecting the newest

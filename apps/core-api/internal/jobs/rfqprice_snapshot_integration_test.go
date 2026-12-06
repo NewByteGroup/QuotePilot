@@ -82,8 +82,8 @@ func bandDoc(location, cifMin, cifMax, weightMin, volumeMin string, periodDays i
 
 // fobFields is a complete FOB FCL import extraction to dest: direction
 // derives IMPORT (BR destination); FOB opens freight + terminal +
-// customs, and the cargo value anchors the CIF base — all BRL so no FX
-// seed is needed (BRL resolves rate 1 in the engine's resolver).
+// customs, and the cargo value anchors the CIF base — all BRL; the canonical USD pivot still needs the rig's
+// pinned PTAX USD denominator (spec 2026-12-01).
 func fobFields(dest string) map[string]string {
 	fields := importFields()
 	fields["incoterm"] = "FOB"
@@ -94,8 +94,9 @@ func fobFields(dest string) map[string]string {
 }
 
 // seedFOBRoute seeds the freight + customs tariffs the FOB matrix needs
-// (the OCEAN row's 8000 net makes the CIF base 150000+8000 = 158000,
-// inside the seeded band's [100000, 200000) range).
+// (the OCEAN row's 8000 net makes the BRL components 150000+8000;
+// canonical CIF is 31600 USD at pinned PTAX 5, inside the seeded
+// band's [20000, 40000) range).
 func seedFOBRoute(t *testing.T, db *tenantdb.DB, org uuid.UUID, dest string) {
 	t.Helper()
 	seedTariff(t, db, org, tariffSeed{
@@ -147,7 +148,7 @@ func TestRfqPriceFOBSnapshotPrices(t *testing.T) {
 	seedFOBRoute(t, db, org, dest)
 	connID, _ := seedConnector(t, migrator, "HEALTHY")
 	snapID := seedSnapshot(t, migrator, connID,
-		bandDoc(dest, "100000.00", "200000.00", "", "", 5, "1400.0000", "BRL"),
+		bandDoc(dest, "20000.00", "40000.00", "", "", 5, "1400.0000", "BRL"),
 		"2026-03-09T00:00:00Z")
 
 	require.NoError(t, rig.worker.Work(context.Background(), priceJob(org, uuid.New(), rfq)))
@@ -201,17 +202,17 @@ func TestRfqPriceSnapshotScoping(t *testing.T) {
 	// decoder apply.
 	connB, _ := seedConnector(t, migrator, "HEALTHY")
 	seedSnapshot(t, migrator, connB,
-		bandDoc(dest, "100000.00", "200000.00", "", "", 5, "1111.0000", "BRL"),
+		bandDoc(dest, "20000.00", "40000.00", "", "", 5, "1111.0000", "BRL"),
 		"2026-03-01T00:00:00Z")
 	newest := seedSnapshot(t, migrator, connB,
-		bandDoc(" "+strings.ToLower(dest)+" ", "100000.00", "200000.00", "", "", 5, "1400.0000", "BRL"),
+		bandDoc(" "+strings.ToLower(dest)+" ", "20000.00", "40000.00", "", "", 5, "1400.0000", "BRL"),
 		"2026-03-09T00:00:00Z")
 
 	// Connector C is DEGRADED — its snapshot never leaves the platform
 	// even though it is newer than every HEALTHY candidate.
 	connC, _ := seedConnector(t, migrator, "DEGRADED")
 	seedSnapshot(t, migrator, connC,
-		bandDoc(dest, "100000.00", "200000.00", "", "", 5, "1.0000", "BRL"),
+		bandDoc(dest, "20000.00", "40000.00", "", "", 5, "1.0000", "BRL"),
 		"2026-03-10T00:00:00Z")
 
 	require.NoError(t, rig.worker.Work(context.Background(), priceJob(org, uuid.New(), rfq)))
@@ -248,7 +249,7 @@ func TestRfqPriceMalformedSnapshotRejected(t *testing.T) {
 	// Passes candidacy (rates array declares the destination) but the
 	// negative amount violates the contract — strict decode refuses it.
 	snapID := seedSnapshot(t, migrator, connID,
-		bandDoc(dest, "100000.00", "200000.00", "", "", 5, "-1400.0000", "BRL"),
+		bandDoc(dest, "20000.00", "40000.00", "", "", 5, "-1400.0000", "BRL"),
 		"2026-03-09T00:00:00Z")
 
 	require.NoError(t, rig.worker.Work(context.Background(), priceJob(org, uuid.New(), rfq)))
@@ -284,7 +285,7 @@ func TestRfqPriceStaleSnapshotParks(t *testing.T) {
 	connID, _ := seedConnector(t, migrator, "HEALTHY")
 	// pricedNow - 30d = 2026-02-08T12:00 — 2026-02-01 is outside it.
 	seedSnapshot(t, migrator, connID,
-		bandDoc(dest, "100000.00", "200000.00", "", "", 5, "1400.0000", "BRL"),
+		bandDoc(dest, "20000.00", "40000.00", "", "", 5, "1400.0000", "BRL"),
 		"2026-02-01T00:00:00Z")
 
 	require.NoError(t, rig.worker.Work(context.Background(), priceJob(org, uuid.New(), rfq)))
@@ -332,7 +333,7 @@ func TestRfqPriceSnapshotSharedAcrossOrgs(t *testing.T) {
 	dest := uniqueDest()
 	connID, _ := seedConnector(t, migrator, "HEALTHY")
 	snapID := seedSnapshot(t, migrator, connID,
-		bandDoc(dest, "100000.00", "200000.00", "", "", 5, "1400.0000", "BRL"),
+		bandDoc(dest, "20000.00", "40000.00", "", "", 5, "1400.0000", "BRL"),
 		"2026-03-09T00:00:00Z")
 
 	for _, org := range []uuid.UUID{orgA, orgB} {

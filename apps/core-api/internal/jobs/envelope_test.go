@@ -32,6 +32,7 @@ func pipelineArgs() []river.JobArgs {
 		jobs.SendArgs{},
 		jobs.ConnectorRunArgs{},
 		jobs.ConnectorScheduleArgs{},
+		jobs.FXPTAXSyncArgs{},
 	}
 }
 
@@ -57,6 +58,7 @@ func TestJobArgsKinds(t *testing.T) {
 		jobs.SendArgs{}:              "quote_send",
 		jobs.ConnectorRunArgs{}:      "connector.run",
 		jobs.ConnectorScheduleArgs{}: "connector.schedule",
+		jobs.FXPTAXSyncArgs{}:        "fx_ptax_sync",
 	}
 	for args, kind := range want {
 		assert.Equal(t, kind, args.Kind())
@@ -100,6 +102,7 @@ func TestJobArgsUniqueTags(t *testing.T) {
 		reflect.TypeOf(jobs.SendArgs{}):              {"QuoteID"},
 		reflect.TypeOf(jobs.ConnectorRunArgs{}):      {"ConnectorID"},
 		reflect.TypeOf(jobs.ConnectorScheduleArgs{}): nil,
+		reflect.TypeOf(jobs.FXPTAXSyncArgs{}):        nil,
 	}
 	for _, args := range pipelineArgs() {
 		rt := reflect.TypeOf(args)
