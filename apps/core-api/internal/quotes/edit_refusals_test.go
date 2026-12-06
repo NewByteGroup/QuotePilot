@@ -286,7 +286,7 @@ func TestEditLegacyEnvelopeRefused(t *testing.T) {
 	rec := rig.postEdit(t, user, org, quote,
 		editBody([]map[string]any{lineEdit(lineIDs[0], "100.00")}, ""))
 	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
-	assert.JSONEq(t, `{"error":"validation_failed","message":"the request failed validation — check the submitted fields"}`, rec.Body.String())
+	assert.JSONEq(t, `{"error":"validation_failed","message":"this quote was priced under the legacy envelope and cannot be edited — reprocess the RFQ to create a USD-canonical version"}`, rec.Body.String())
 
 	fresh := loadEditQuote(t, db, org, quote)
 	assert.Equal(t, "DRAFT", fresh.Status, "the v1 version is left untouched for reprocessing")
