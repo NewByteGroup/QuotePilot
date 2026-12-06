@@ -205,7 +205,6 @@ func conversionFlags(pricedAt time.Time, rates ...FXRate) []string {
 	return nil
 }
 
-
 // prevBusinessDay steps one business day back from d, skipping weekend
 // days only — holidays need a calendar the MVP does not have. Holiday
 // gaps are instead covered by the canonical window selecting the newest
