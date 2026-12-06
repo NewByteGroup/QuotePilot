@@ -34,7 +34,8 @@ func TestFXPTAXSyncWindowUsesSaoPauloDate(t *testing.T) {
 	// window ends on that São Paulo calendar date, never on UTC's date.
 	now := time.Date(2026, 3, 11, 1, 0, 0, 0, time.UTC)
 	syncer := &recordingPTAXSyncer{}
-	worker := NewFXPTAXSyncWorker(syncer, func() time.Time { return now })
+	worker, err := NewFXPTAXSyncWorker(syncer, func() time.Time { return now })
+	require.NoError(t, err)
 
 	require.NoError(t, worker.Work(context.Background(), &river.Job[FXPTAXSyncArgs]{}))
 	assert.Equal(t, []string{"EUR", "USD"}, syncer.currencies)
@@ -46,15 +47,30 @@ func TestFXPTAXSyncWindowUsesSaoPauloDate(t *testing.T) {
 func TestFXPTAXSyncErrorPropagatesForRetry(t *testing.T) {
 	want := errors.New("fetch failed")
 	syncer := &recordingPTAXSyncer{err: want}
-	worker := NewFXPTAXSyncWorker(syncer, time.Now)
+	worker, err := NewFXPTAXSyncWorker(syncer, time.Now)
+	require.NoError(t, err)
 
-	err := worker.Work(context.Background(), &river.Job[FXPTAXSyncArgs]{})
+	err = worker.Work(context.Background(), &river.Job[FXPTAXSyncArgs]{})
 	require.ErrorIs(t, err, want, "fetch/upsert failures are River-retryable")
 }
 
 func TestFXPTAXSyncRequiresSyncer(t *testing.T) {
-	worker := NewFXPTAXSyncWorker(nil, time.Now)
+	worker, err := NewFXPTAXSyncWorker(nil, time.Now)
+	require.NoError(t, err)
 	require.Error(t, worker.Work(context.Background(), &river.Job[FXPTAXSyncArgs]{}))
+}
+
+func TestSaoPauloDateProjectsOntoLocalCalendar(t *testing.T) {
+	loc, err := time.LoadLocation("America/Sao_Paulo")
+	require.NoError(t, err)
+
+	// 02:59 UTC on the 11th is 23:59 on the 10th in São Paulo (UTC-3).
+	late := time.Date(2026, 3, 11, 2, 59, 0, 0, time.UTC)
+	assert.Equal(t, time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC), saoPauloDate(late, loc))
+
+	// 03:00 UTC is exactly São Paulo midnight: the date rolls over.
+	rollover := time.Date(2026, 3, 11, 3, 0, 0, 0, time.UTC)
+	assert.Equal(t, time.Date(2026, 3, 11, 0, 0, 0, 0, time.UTC), saoPauloDate(rollover, loc))
 }
 
 func TestSaoPaulo0615Schedule(t *testing.T) {

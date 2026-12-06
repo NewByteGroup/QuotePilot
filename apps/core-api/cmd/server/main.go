@@ -620,7 +620,11 @@ func startJobs(ctx context.Context, db *tenantdb.DB, admin *tenantdb.DB, store *
 	fxSyncer := fx.NewSyncer(db.Pool(), fx.NewFetcher())
 	price.FX = fxSyncer
 	river.AddWorker(workers, price)
-	river.AddWorker(workers, jobs.NewFXPTAXSyncWorker(fxSyncer, time.Now))
+	ptaxWorker, err := jobs.NewFXPTAXSyncWorker(fxSyncer, time.Now)
+	if err != nil {
+		return nil, err
+	}
+	river.AddWorker(workers, ptaxWorker)
 	river.AddWorker(workers, jobs.NewRfqRenderWorker(db, engine, storage))
 	river.AddWorker(workers, jobs.NewQuoteSendWorker(db, sender, storage, outboundFrom))
 	// The connector pipeline reads the Layer C registry on qp_app and

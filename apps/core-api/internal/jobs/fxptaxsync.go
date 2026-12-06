@@ -56,15 +56,26 @@ type FXPTAXSyncWorker struct {
 	// clock is injectable so the São Paulo date boundary is deterministic
 	// in tests. nil means time.Now, which is production's zero-value path.
 	clock func() time.Time
+	// loc is loaded once at construction so a missing tzdata fails the
+	// process at startup instead of silently shifting the PTAX window by
+	// a day (same reasoning as NewSaoPaulo0615Schedule).
+	loc *time.Location
 }
 
 // NewFXPTAXSyncWorker builds the worker; clock may be nil in production
-// wiring that wants time.Now.
-func NewFXPTAXSyncWorker(syncer FXSyncer, clock func() time.Time) *FXPTAXSyncWorker {
+// wiring that wants time.Now. It fails when the America/Sao_Paulo zone
+// cannot be loaded, because falling back to UTC would shift the window.
+//
+//	worker, err := NewFXPTAXSyncWorker(syncer, time.Now)
+func NewFXPTAXSyncWorker(syncer FXSyncer, clock func() time.Time) (*FXPTAXSyncWorker, error) {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &FXPTAXSyncWorker{FX: syncer, clock: clock}
+	loc, err := time.LoadLocation("America/Sao_Paulo")
+	if err != nil {
+		return nil, fmt.Errorf("jobs: fx_ptax_sync: load America/Sao_Paulo: %w", err)
+	}
+	return &FXPTAXSyncWorker{FX: syncer, clock: clock, loc: loc}, nil
 }
 
 // Timeout bounds one run (documented on the constant).
@@ -80,7 +91,7 @@ func (w *FXPTAXSyncWorker) Work(ctx context.Context, _ *river.Job[FXPTAXSyncArgs
 	if w.FX == nil {
 		return errors.New("jobs: fx_ptax_sync: syncer not configured")
 	}
-	until := saoPauloDate(w.clock())
+	until := saoPauloDate(w.clock(), w.loc)
 	since := until.AddDate(0, 0, -fxPTAXLookbackDays)
 	if err := w.FX.EnsurePTAX(ctx, append([]string{}, fxPTAXSyncCurrencies...), since, until); err != nil {
 		slog.WarnContext(ctx, "jobs: fx_ptax_sync: PTAX sync failed",
@@ -114,11 +125,7 @@ func fxPTAXErrorClass(err error) string {
 // and returns that date at UTC midnight. fx.EnsurePTAX formats dates
 // only, so the UTC midnight is just a canonical representation — it is
 // never treated as a São Paulo wall-clock instant.
-func saoPauloDate(now time.Time) time.Time {
-	loc, err := time.LoadLocation("America/Sao_Paulo")
-	if err != nil {
-		loc = time.UTC
-	}
+func saoPauloDate(now time.Time, loc *time.Location) time.Time {
 	local := now.In(loc)
 	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
 }
