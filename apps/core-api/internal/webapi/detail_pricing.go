@@ -8,6 +8,7 @@ package webapi
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/google/uuid"
@@ -71,7 +72,15 @@ func compatibilityComposition(q quoteRow, out pricing.Output, lineIDs []uuid.UUI
 // line/pin source. Transition-era rows keep both columns NULL and therefore
 // omit the nullable trio together — never a half-populated money state.
 func canonicalUSDMoney(q quoteRow, envelopeVersion int) (*authapi.Money, *authapi.Money, *authapi.Money) {
-	if envelopeVersion != pricing.EnvelopeVersion2 || !q.totalCostUSD.Valid || !q.finalPriceUSD.Valid {
+	if envelopeVersion != pricing.EnvelopeVersion2 {
+		return nil, nil, nil
+	}
+	if !q.totalCostUSD.Valid || !q.finalPriceUSD.Valid {
+		// A v2 envelope always dual-writes both columns, so NULL is
+		// write-path drift operators need to see. IDs only, no money.
+		slog.Warn("webapi: v2 quote has NULL USD columns; omitting USD totals",
+			"quote_id", q.id, "total_cost_usd_null", !q.totalCostUSD.Valid,
+			"final_price_usd_null", !q.finalPriceUSD.Valid)
 		return nil, nil, nil
 	}
 	cost := usdMoney(q.totalCostUSD.Decimal)
@@ -99,12 +108,19 @@ func legacyProposalTotal(q quoteRow, out pricing.Output) authapi.Money {
 
 // fxRatePins serves the complete conversion provenance in envelope order.
 // v2 is PTAX-only; v1 may legitimately expose the CARRIER/CUSTOMS pins that
-// immutable history actually used. Any other source is contract drift, not
-// something the API may silently relabel.
+// immutable history actually used. A v2 non-PTAX source is contract drift
+// and fails loudly. A v1 source outside the enum is skipped with a warning:
+// the pre-existing detail read never touched pins, so immutable history must
+// not turn that route into a 500.
 func fxRatePins(out pricing.Output) ([]authapi.FxRatePin, error) {
 	pins := make([]authapi.FxRatePin, 0, len(out.FXApplied))
 	for _, pin := range out.FXApplied {
 		source, err := fxPinSource(out.EnvelopeVersion, pin.Source)
+		if err != nil && out.EnvelopeVersion != pricing.EnvelopeVersion2 {
+			slog.Warn("webapi: skipping v1 fx pin with unknown source",
+				"currency", pin.Currency, "error", err)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -155,8 +171,9 @@ var priceSectionTitles = map[pricing.PayloadGroup]string{
 // loadLineItemIDs reads the persisted line rows of one quote version in
 // sort order — the ids POST /quotes/{id}/edit takes. Index i of the
 // result is line i of the pricing output; the two lists are written
-// together, so a length mismatch is contract drift and leaves the ids
-// null rather than mislabeling a line.
+// together. priceItem only checks lineIndex < len(ids): a shorter list
+// still labels the leading lines and leaves the trailing ones null, so a
+// mismatch never attaches an id to the wrong line.
 func loadLineItemIDs(ctx context.Context, tx pgx.Tx, quoteID uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT id FROM app.quote_line_items WHERE quote_id = $1 ORDER BY sort_order`, quoteID)

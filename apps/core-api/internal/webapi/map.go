@@ -6,6 +6,7 @@ package webapi
 // identical between the two responses.
 import (
 	"fmt"
+	"log/slog"
 	"sort"
 	"time"
 	"unicode"
@@ -109,7 +110,7 @@ func itemFromPricing(item *authapi.InboxQuote, r inboxRow) error {
 	version := authapi.InboxQuotePricingEnvelopeVersion(out.EnvelopeVersion)
 	item.PricingEnvelopeVersion = &version
 	if out.EnvelopeVersion == pricing.EnvelopeVersion2 {
-		applyCanonicalInboxTotal(item, r.finalPriceUSD)
+		applyCanonicalInboxTotal(item, r.id, r.finalPriceUSD)
 		return nil
 	}
 	if display := out.QuoteUSDDisplay(); display != nil {
@@ -128,8 +129,10 @@ func itemFromPricing(item *authapi.InboxQuote, r inboxRow) error {
 // total and the legacy estimatedTotal mirror. A NULL column is the
 // transition-era absence state and omits both nullable reads rather than
 // falling back to a second source of truth.
-func applyCanonicalInboxTotal(item *authapi.InboxQuote, finalPriceUSD decimal.NullDecimal) {
+func applyCanonicalInboxTotal(item *authapi.InboxQuote, rfqID uuid.UUID, finalPriceUSD decimal.NullDecimal) {
 	if !finalPriceUSD.Valid {
+		// v2 always dual-writes final_price_usd; NULL is write-path drift.
+		slog.Warn("webapi: v2 rfq has NULL final_price_usd; omitting USD total", "rfq_id", rfqID)
 		return
 	}
 	total := usdMoney(finalPriceUSD.Decimal)

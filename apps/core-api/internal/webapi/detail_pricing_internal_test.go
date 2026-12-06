@@ -5,10 +5,13 @@ package webapi
 // pin the nullable and contract-drift edges without a database.
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,8 +79,86 @@ func TestFxRatePins(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `fx pin source "CARRIER" on envelope v2; expected PTAX`)
 	_, err = fxRatePins(outWithPinSource(pricing.EnvelopeVersion1, "MICROSERVICE"))
+	require.NoError(t, err, "unknown v1 source must not 500 the detail read")
+	pins, err = fxRatePins(outWithPinSource(pricing.EnvelopeVersion1, "MICROSERVICE"))
+	require.NoError(t, err)
+	assert.Empty(t, pins)
+}
+
+// TestFxPinSource: the enum check applies to every version; v2 further
+// requires PTAX. Errors carry the offending value and the expected shape.
+func TestFxPinSource(t *testing.T) {
+	src, err := fxPinSource(pricing.EnvelopeVersion1, "CUSTOMS")
+	require.NoError(t, err)
+	assert.Equal(t, authapi.FxRatePinSourceCUSTOMS, src)
+	src, err = fxPinSource(pricing.EnvelopeVersion2, "PTAX")
+	require.NoError(t, err)
+	assert.Equal(t, authapi.FxRatePinSourcePTAX, src)
+
+	_, err = fxPinSource(pricing.EnvelopeVersion2, "CUSTOMS")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), `fx pin source "MICROSERVICE"; expected CARRIER, CUSTOMS or PTAX`)
+	assert.Contains(t, err.Error(), `"CUSTOMS" on envelope v2; expected PTAX`)
+	_, err = fxPinSource(pricing.EnvelopeVersion1, "MICROSERVICE")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"MICROSERVICE"; expected CARRIER, CUSTOMS or PTAX`)
+}
+
+// TestLegacyProposalTotal: v2 serves the BRL materialization; v1 keeps the
+// freight-currency rollup, falling back to BRL when there are no groups.
+func TestLegacyProposalTotal(t *testing.T) {
+	q := quoteRow{finalPrice: decimal.RequireFromString("575.50")}
+	v2 := legacyProposalTotal(q, pricing.Output{EnvelopeVersion: pricing.EnvelopeVersion2})
+	assert.Equal(t, authapi.Money{Amount: "575.5", Currency: "BRL"}, v2)
+
+	empty := legacyProposalTotal(q, pricing.Output{EnvelopeVersion: pricing.EnvelopeVersion1})
+	assert.Equal(t, authapi.Money{Amount: "575.5", Currency: "BRL"}, empty)
+
+	v1 := legacyProposalTotal(q, pricing.Output{
+		EnvelopeVersion: pricing.EnvelopeVersion1,
+		Groups: []pricing.GroupTotal{{
+			Group: pricing.GroupInternationalFreight, Currency: "EUR",
+			Sell: decimal.RequireFromString("100"),
+		}},
+	})
+	assert.Equal(t, "EUR", v1.Currency)
+}
+
+// TestApplyCanonicalInboxTotal: a present column mirrors into both USD
+// fields; NULL omits both.
+func TestApplyCanonicalInboxTotal(t *testing.T) {
+	var item authapi.InboxQuote
+	applyCanonicalInboxTotal(&item, uuid.New(), nullDecimal("42.5"))
+	want := authapi.Money{Amount: "42.50", Currency: "USD"}
+	require.NotNil(t, item.UsdTotal)
+	require.NotNil(t, item.EstimatedTotal)
+	assert.Equal(t, want, *item.UsdTotal)
+	assert.Equal(t, want, *item.EstimatedTotal)
+
+	var empty authapi.InboxQuote
+	applyCanonicalInboxTotal(&empty, uuid.New(), decimal.NullDecimal{})
+	assert.Nil(t, empty.UsdTotal)
+	assert.Nil(t, empty.EstimatedTotal)
+}
+
+// TestV2NullColumnsLogWarning: NULL v2 columns are omitted but surface as
+// a structured warning carrying ids only, never money.
+func TestV2NullColumnsLogWarning(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	id := uuid.New()
+	canonicalUSDMoney(quoteRow{id: id, finalPrice: decimal.RequireFromString("999.99")}, pricing.EnvelopeVersion2)
+	applyCanonicalInboxTotal(&authapi.InboxQuote{}, id, decimal.NullDecimal{})
+	out := buf.String()
+	assert.Contains(t, out, id.String())
+	assert.Contains(t, out, "NULL")
+	assert.NotContains(t, out, "999.99")
+
+	buf.Reset()
+	canonicalUSDMoney(quoteRow{id: id}, pricing.EnvelopeVersion1)
+	assert.Empty(t, buf.String(), "v1 has no USD columns; nothing to warn about")
 }
 
 func outWithPinSource(version int, source string) pricing.Output {
